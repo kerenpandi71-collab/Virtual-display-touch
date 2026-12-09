@@ -1,0 +1,11 @@
+package com.vdt.virtualdisplay;
+
+import android.view.Surface;
+
+interface IVirtualDisplayService {
+    int[] getDisplaySize();
+
+    int createMirror(in Surface surface, int width, int height, int density);
+
+    void destroy();
+}

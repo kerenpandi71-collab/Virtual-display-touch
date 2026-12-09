@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Virtual Display Touch</string>
+    <string name="shizuku_status_idle">Shizuku: belum terhubung</string>
+    <string name="shizuku_status_granted">Shizuku: izin diberikan</string>
+    <string name="shizuku_status_denied">Shizuku: izin belum diberikan</string>
+    <string name="btn_shizuku">Izin Shizuku</string>
+    <string name="btn_grant_overlay">Izinkan Overlay via Shizuku</string>
+    <string name="btn_start">Mulai Overlay</string>
+    <string name="btn_stop">Hentikan Overlay</string>
+    <string name="mode_title">Mode Resolusi</string>
+    <string name="mode_adaptive">Adaptif (ikuti resolusi layar asli)</string>
+    <string name="mode_custom">Custom</string>
+    <string name="custom_width">Lebar custom (px)</string>
+    <string name="custom_height">Tinggi custom (px)</string>
+    <string name="custom_density">Densitas (dpi)</string>
+    <string name="size_title">Pengaturan Ukuran Layar</string>
+    <string name="scale_w">Lebar (%1$d%%)</string>
+    <string name="scale_h">Tinggi (%1$d%%)</string>
+    <string name="off_x">Geser kiri/kanan (%1$d)</string>
+    <string name="off_y">Geser atas/bawah (%1$d)</string>
+    <string name="hint">Butuh Shizuku aktif (wireless debugging atau root). Mirror bisa memunculkan efek cermin bertumpuk karena overlay ikut termirror.</string>
+    <string name="overlay_panel_title">Virtual Display</string>
+    <string name="panel_close">Tutup</string>
+    <string name="notification_title">Virtual Display aktif</string>
+    <string name="notification_text">Overlay mirror sedang berjalan</string>
+</resources>
