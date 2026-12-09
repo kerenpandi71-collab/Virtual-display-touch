@@ -32,6 +32,6 @@ Pushes to main or manual workflow dispatch run the Build APK workflow. It compil
 
 ## Important limitation
 
-Touch input currently passes through at physical screen coordinates. It is not yet remapped to compensate for a scaled or repositioned preview. Accurate transformed touch injection is a separate implementation step and must be implemented and tested on-device before being described as working.
+Touch input is captured only inside the preview bounds and injected by the Shizuku shell service after inverse scaling and offset mapping to the physical default-display coordinates. This first implementation supports single-pointer gestures; multi-touch is not implemented. Device-level testing is still required because ROMs may restrict InputManager injection.
 
 Android 8.0 (API 26) or newer is required.
