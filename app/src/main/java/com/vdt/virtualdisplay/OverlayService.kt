@@ -61,6 +61,8 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
 
     private var srcW = 0
     private var srcH = 0
+    private var inputW = 0
+    private var inputH = 0
     private var density = 0
     private var dstW = 0
     private var dstH = 0
@@ -351,6 +353,8 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         val metrics = resources.displayMetrics
         val realW = point.x.takeIf { it > 0 } ?: metrics.widthPixels
         val realH = point.y.takeIf { it > 0 } ?: metrics.heightPixels
+        inputW = realW
+        inputH = realH
         val defaultDensity = metrics.densityDpi.coerceAtLeast(1)
         return if (Prefs.mode(this) == Prefs.MODE_CUSTOM) {
             Triple(
@@ -468,7 +472,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     private fun forwardPreviewTouch(event: MotionEvent): Boolean {
         val service = mirrorService ?: return true
         val sv = surfaceView ?: return true
-        if (srcW <= 0 || srcH <= 0 || sv.width <= 0 || sv.height <= 0) return true
+        if (inputW <= 0 || inputH <= 0 || sv.width <= 0 || sv.height <= 0) return true
         if (event.pointerCount > 1) return true
 
         val action = when (event.actionMasked) {
@@ -481,10 +485,10 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         if (action == MotionEvent.ACTION_DOWN) touchDownTime = event.downTime
         val location = IntArray(2)
         sv.getLocationOnScreen(location)
-        val mappedX = ((event.rawX - location[0]) * srcW / sv.width)
-            .coerceIn(0f, (srcW - 1).toFloat())
-        val mappedY = ((event.rawY - location[1]) * srcH / sv.height)
-            .coerceIn(0f, (srcH - 1).toFloat())
+        val mappedX = ((event.rawX - location[0]) * inputW / sv.width)
+            .coerceIn(0f, (inputW - 1).toFloat())
+        val mappedY = ((event.rawY - location[1]) * inputH / sv.height)
+            .coerceIn(0f, (inputH - 1).toFloat())
         val downTime = if (touchDownTime > 0L) touchDownTime else event.downTime
         val injected = try {
             service.injectTouch(action, mappedX, mappedY, downTime, event.eventTime)
