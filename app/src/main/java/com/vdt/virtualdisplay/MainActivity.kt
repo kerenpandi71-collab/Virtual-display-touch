@@ -55,14 +55,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
-        Shizuku.addBinderDeadListener(binderDeadListener)
-        Shizuku.addRequestPermissionResultListener(permissionResultListener)
-
         bindViews()
         loadPrefsToViews()
         setupListeners()
         refreshStatus()
+
+        Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+        Shizuku.addBinderDeadListener(binderDeadListener)
+        Shizuku.addRequestPermissionResultListener(permissionResultListener)
     }
 
     override fun onDestroy() {
@@ -181,6 +181,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshStatus() {
+        if (!this::txtStatus.isInitialized) return
         txtStatus.text = when {
             !ShizukuHelper.binderAlive() -> getString(R.string.shizuku_status_idle)
             ShizukuHelper.hasPermission() -> getString(R.string.shizuku_status_granted)
