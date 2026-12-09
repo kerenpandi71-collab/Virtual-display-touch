@@ -5,6 +5,7 @@ import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.os.Binder
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Display
 import android.view.InputDevice
 import android.view.InputEvent
@@ -77,14 +78,15 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         return intArrayOf(point.x, point.y)
     }
 
-    override fun injectTouch(action: Int, x: Float, y: Float, downTime: Long, eventTime: Long): Boolean {
+    override fun injectTouch(action: Int, x: Float, y: Float, downTime: Long, eventTime: Long, displayId: Int): Boolean {
+        if (displayId < 0) return false
         var motionEvent: MotionEvent? = null
         return try {
             motionEvent = MotionEvent.obtain(downTime, eventTime, action, x, y, 0)
             motionEvent.source = InputDevice.SOURCE_TOUCHSCREEN
             try {
                 MotionEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
-                    .invoke(motionEvent, Display.DEFAULT_DISPLAY)
+                    .invoke(motionEvent, displayId)
             } catch (_: Throwable) {
             }
 
@@ -117,16 +119,50 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         }
     }
 
-    override fun createMirror(surface: Surface, width: Int, height: Int, density: Int): String {
+    override fun requestOverlayDisplay(width: Int, height: Int, density: Int): String {
+        if (width <= 0 || height <= 0 || density <= 0) return "ERROR: ukuran display tidak valid"
+        return try {
+            val spec = "${width}x${height}/${density},should_show_system_decorations"
+            val current = Settings.Global.getString(context.contentResolver, OVERLAY_DISPLAY_DEVICES).orEmpty()
+            val entries = current.split(';').filter { it.isNotBlank() }
+            val updated = (entries + spec).joinToString(";")
+            check(Settings.Global.putString(context.contentResolver, OVERLAY_DISPLAY_DEVICES, updated)) {
+                "Settings.Global menolak overlay_display_devices"
+            }
+            android.util.Log.i(TAG, "overlay display requested: ${spec}")
+            spec
+        } catch (e: Throwable) {
+            "ERROR: " + describe(e)
+        }
+    }
+
+    override fun releaseOverlayDisplay(spec: String) {
+        if (spec.isBlank()) return
+        runCatching {
+            val current = Settings.Global.getString(context.contentResolver, OVERLAY_DISPLAY_DEVICES).orEmpty()
+            var removeOne = true
+            val remaining = current.split(';').filter { entry ->
+                if (removeOne && entry == spec) {
+                    removeOne = false
+                    false
+                } else entry.isNotBlank()
+            }
+            Settings.Global.putString(context.contentResolver, OVERLAY_DISPLAY_DEVICES, remaining.joinToString(";"))
+            android.util.Log.i(TAG, "overlay display released: ${spec}")
+        }.onFailure { android.util.Log.w(TAG, "overlay display cleanup failed", it) }
+    }
+
+    override fun createMirror(surface: Surface, width: Int, height: Int, density: Int, sourceDisplayId: Int): String {
         destroy()
         if (!surface.isValid) return "Surface tidak valid"
+        if (sourceDisplayId <= Display.DEFAULT_DISPLAY) return "Display sumber overlay tidak valid: " + sourceDisplayId
         if (width <= 0 || height <= 0 || density <= 0) {
             return "Ukuran tidak valid: " + width + "x" + height + " @" + density
         }
 
         if (hiddenManager != null && hiddenCreate != null) {
             try {
-                val id = invokeHiddenCreate(surface, width, height, density, hiddenFlags())
+                val id = invokeHiddenCreate(surface, width, height, density, sourceDisplayId, hiddenFlags())
                 if (id != null && id >= 0) {
                     hiddenDisplayId = id
                     android.util.Log.i(TAG, "mirror created id=" + id + ", " + width + "x" + height + "@" + density)
@@ -137,6 +173,8 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
                 android.util.Log.e(TAG, "hidden createVirtualDisplay failed; trying public API", e)
             }
         }
+
+        if (sourceDisplayId != Display.DEFAULT_DISPLAY) return "Mirror display sumber ditolak: " + sourceDisplayId + "; hidden IDisplayManager tidak tersedia"
 
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         val attempts = listOf(
@@ -163,7 +201,7 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
     private fun hiddenFlags(): Int =
         DisplayFlags.PUBLIC or DisplayFlags.AUTO_MIRROR or DisplayFlags.TRUSTED
 
-    private fun invokeHiddenCreate(surface: Surface, width: Int, height: Int, density: Int, flags: Int): Int? {
+    private fun invokeHiddenCreate(surface: Surface, width: Int, height: Int, density: Int, sourceDisplayId: Int, flags: Int): Int? {
         val configType = hiddenConfigType!!
         val callbackType = hiddenCallbackType!!
         val builderType = Class.forName("$HIDDEN_CONFIG\$Builder")
@@ -172,7 +210,7 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
             .newInstance("vdt-mirror", width, height, density)
         builderType.getMethod("setSurface", Surface::class.java).invoke(builder, surface)
         builderType.getMethod("setDisplayIdToMirror", Int::class.javaPrimitiveType)
-            .invoke(builder, Display.DEFAULT_DISPLAY)
+            .invoke(builder, sourceDisplayId)
         builderType.getMethod("setFlags", Int::class.javaPrimitiveType).invoke(builder, flags)
         val config = builderType.getMethod("build").invoke(builder)
 
@@ -257,6 +295,7 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
 
     companion object {
         private const val TAG = "VdtService"
+        private const val OVERLAY_DISPLAY_DEVICES = "overlay_display_devices"
         private const val HIDDEN_MANAGER = "android.hardware.display.IDisplayManager"
         private const val HIDDEN_CONFIG = "android.hardware.display.VirtualDisplayConfig"
         private const val HIDDEN_CALLBACK = "android.hardware.display.IVirtualDisplayCallback"
