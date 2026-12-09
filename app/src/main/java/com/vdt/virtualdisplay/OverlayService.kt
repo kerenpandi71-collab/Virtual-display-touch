@@ -309,10 +309,8 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         val metrics = resources.displayMetrics
         val realW = point.x.takeIf { it > 0 } ?: metrics.widthPixels
         val realH = point.y.takeIf { it > 0 } ?: metrics.heightPixels
-        inputW = realW
-        inputH = realH
         val defaultDensity = metrics.densityDpi.coerceAtLeast(1)
-        return if (Prefs.mode(this) == Prefs.MODE_CUSTOM) {
+        val resolved = if (Prefs.mode(this) == Prefs.MODE_CUSTOM) {
             Triple(
                 Prefs.customWidth(this, realW),
                 Prefs.customHeight(this, realH),
@@ -321,6 +319,9 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         } else {
             Triple(realW, realH, defaultDensity)
         }
+        inputW = resolved.first
+        inputH = resolved.second
+        return resolved
     }
 
     private fun startMirror(surface: Surface) {
