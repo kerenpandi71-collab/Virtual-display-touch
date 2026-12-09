@@ -7,5 +7,7 @@ object DisplayFlags {
     const val AUTO_MIRROR = 1 shl 4
     const val TRUSTED = 1 shl 10
 
-    const val MIRROR_FLAGS = PUBLIC or PRESENTATION or SECURE or AUTO_MIRROR or TRUSTED
+    // The output overlay is secure; the mirror itself must remain non-secure
+    // so Android excludes the overlay from its own mirrored source.
+    const val MIRROR_FLAGS = PUBLIC or PRESENTATION or AUTO_MIRROR or TRUSTED
 }
