@@ -167,7 +167,9 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
 
-        val panelView = LayoutInflater.from(this).inflate(R.layout.overlay_panel, container, false)
+        val panelView = LayoutInflater
+            .from(android.view.ContextThemeWrapper(this, R.style.Theme_VDT))
+            .inflate(R.layout.overlay_panel, container, false)
         container.addView(
             panelView,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END)
