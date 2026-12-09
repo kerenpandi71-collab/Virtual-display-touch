@@ -3,6 +3,7 @@ package com.vdt.virtualdisplay
 import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
@@ -89,6 +90,9 @@ class VdtAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (OverlayService.isRunning) {
+            runCatching { stopService(Intent(this, OverlayService::class.java)) }
+        }
         if (instance === this) instance = null
         activeWindowPackage = null
         Log.i(TAG, "Accessibility host disconnected")
