@@ -20,7 +20,10 @@ import rikka.shizuku.Shizuku
 
 class MainActivity : AppCompatActivity() {
 
+    companion object { const val EXTRA_OPEN_SETTINGS = "open_settings" }
+
     private lateinit var txtStatus: TextView
+    private lateinit var txtLauncherStatus: TextView
     private lateinit var lblScaleW: TextView
     private lateinit var lblScaleH: TextView
     private lateinit var lblOffsetX: TextView
@@ -62,6 +65,7 @@ class MainActivity : AppCompatActivity() {
 
         bindViews()
         setupTabs()
+        if (intent.getBooleanExtra(EXTRA_OPEN_SETTINGS, false)) tabs.getTabAt(1)?.select()
         loadPrefsToViews()
         setupListeners()
         refreshStatus()
@@ -80,6 +84,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindViews() {
         txtStatus = findViewById(R.id.txtStatus)
+        txtLauncherStatus = findViewById(R.id.txtLauncherStatus)
         lblScaleW = findViewById(R.id.lblScaleW)
         lblScaleH = findViewById(R.id.lblScaleH)
         lblOffsetX = findViewById(R.id.lblOffsetX)
@@ -212,6 +217,7 @@ class MainActivity : AppCompatActivity() {
             ShizukuHelper.hasPermission() -> getString(R.string.shizuku_status_granted)
             else -> getString(R.string.shizuku_status_denied)
         }
+        txtLauncherStatus.text = getString(R.string.secondary_launcher_title) + "\\n" + SecondaryLauncherScanner.describe(this)
     }
 
     private fun requestShizuku() {
