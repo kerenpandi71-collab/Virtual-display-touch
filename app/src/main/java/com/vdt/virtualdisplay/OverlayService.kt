@@ -77,6 +77,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         override fun onServiceDisconnected(name: ComponentName?) {
             mirrorService = null
             activeSurface = null
+            mainHandler.post { stopSelf() }
         }
     }
 
@@ -325,6 +326,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     private fun startMirror(surface: Surface) {
         if (!surface.isValid) return
         if (activeSurface === surface && mirrorService != null) return
+        if (pendingSurface === surface && (mirrorService != null || mirrorBindTimeout != null)) return
         if (!ShizukuHelper.hasPermission()) {
             Toast.makeText(this, R.string.shizuku_status_denied, Toast.LENGTH_LONG).show()
             return
@@ -348,6 +350,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             mirrorBindTimeout = null
             if (mirrorService == null && pendingSurface != null) {
                 Toast.makeText(this, "Shizuku service tidak merespons", Toast.LENGTH_LONG).show()
+                stopSelf()
             }
         }
         mainHandler.postDelayed(mirrorBindTimeout!!, 8000)
@@ -372,6 +375,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         if (spec.startsWith("ERROR:")) {
             Toast.makeText(this, "Gagal membuat system overlay display: " + spec.removePrefix("ERROR:").trim(), Toast.LENGTH_LONG).show()
             destroyMirror()
+            stopSelf()
             return
         }
         overlayDisplaySpec = spec
@@ -397,6 +401,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         if (attempt >= 50) {
             Toast.makeText(this, R.string.overlay_display_timeout, Toast.LENGTH_LONG).show()
             destroyMirror()
+            stopSelf()
             return
         }
         val next = Runnable { waitForOverlayDisplay(surface, attempt + 1) }
@@ -420,6 +425,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             activeSurface = null
             Toast.makeText(this, "Mirror display gagal: " + result, Toast.LENGTH_LONG).show()
             destroyMirror()
+            stopSelf()
         }
     }
 
@@ -451,6 +457,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         mirrorService = null
         userServiceArgs = null
         activeSurface = null
+        pendingSurface = null
         inputWindow?.visibility = View.GONE
     }
 
