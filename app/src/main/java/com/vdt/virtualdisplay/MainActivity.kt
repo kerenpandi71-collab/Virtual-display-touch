@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import android.os.Bundle
 import android.widget.EditText
 import android.widget.RadioButton
@@ -141,7 +142,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupListeners() {
         findViewById<TextView>(R.id.btnShizuku).setOnClickListener { requestShizuku() }
-        findViewById<TextView>(R.id.btnGrantOverlay).setOnClickListener { grantOverlay() }
+        findViewById<TextView>(R.id.btnGrantOverlay).setOnClickListener { openAccessibilitySettings() }
         findViewById<TextView>(R.id.btnStart).setOnClickListener { startOverlay() }
         findViewById<TextView>(R.id.btnStop).setOnClickListener { stopOverlay() }
 
@@ -217,7 +218,14 @@ class MainActivity : AppCompatActivity() {
             ShizukuHelper.hasPermission() -> getString(R.string.shizuku_status_granted)
             else -> getString(R.string.shizuku_status_denied)
         }
-        txtLauncherStatus.text = getString(R.string.secondary_launcher_title) + "\\n" + SecondaryLauncherScanner.describe(this)
+        val accessibilityStatus = when {
+            VdtAccessibilityService.isConnected() -> getString(R.string.accessibility_service_enabled)
+            VdtAccessibilityService.isEnabled(this) -> getString(R.string.accessibility_service_connecting)
+            else -> getString(R.string.accessibility_service_disabled)
+        }
+        txtLauncherStatus.text = accessibilityStatus + "\\n" +
+            getString(R.string.secondary_launcher_title) + "\\n" +
+            SecondaryLauncherScanner.describe(this)
     }
 
     private fun requestShizuku() {
@@ -232,17 +240,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun grantOverlay() {
-        if (!ShizukuHelper.hasPermission()) {
-            Toast.makeText(this, R.string.shizuku_status_denied, Toast.LENGTH_LONG).show()
-            return
-        }
-        ShizukuHelper.grantOverlayViaShizuku(this) { granted ->
-            Toast.makeText(
-                this,
-                if (granted) R.string.shizuku_status_granted else R.string.shizuku_status_denied,
-                Toast.LENGTH_SHORT
-            ).show()
+    private fun openAccessibilitySettings() {
+        if (!VdtAccessibilityService.isEnabled(this)) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } else {
+            Toast.makeText(this, R.string.accessibility_service_connecting, Toast.LENGTH_SHORT).show()
+            refreshStatus()
         }
     }
 
@@ -251,12 +254,9 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.shizuku_status_denied, Toast.LENGTH_LONG).show()
             return
         }
-        if (!ShizukuHelper.overlayGranted(this)) {
-            ShizukuHelper.grantOverlayViaShizuku(this) { granted ->
-                if (granted) launchOverlay() else {
-                    Toast.makeText(this, R.string.btn_grant_overlay, Toast.LENGTH_LONG).show()
-                }
-            }
+        if (!VdtAccessibilityService.isEnabled(this)) {
+            Toast.makeText(this, R.string.accessibility_service_not_connected, Toast.LENGTH_LONG).show()
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             return
         }
         launchOverlay()
