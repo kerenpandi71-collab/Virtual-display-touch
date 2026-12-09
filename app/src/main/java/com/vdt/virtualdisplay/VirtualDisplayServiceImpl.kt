@@ -6,6 +6,9 @@ import android.hardware.display.DisplayManager
 import android.os.Binder
 import android.os.IBinder
 import android.view.Display
+import android.view.InputDevice
+import android.view.InputEvent
+import android.view.MotionEvent
 import android.view.Surface
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
@@ -72,6 +75,46 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         val point = Point()
         dm.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(point)
         return intArrayOf(point.x, point.y)
+    }
+
+    override fun injectTouch(action: Int, x: Float, y: Float, downTime: Long, eventTime: Long): Boolean {
+        var motionEvent: MotionEvent? = null
+        return try {
+            motionEvent = MotionEvent.obtain(downTime, eventTime, action, x, y, 0)
+            motionEvent.source = InputDevice.SOURCE_TOUCHSCREEN
+            try {
+                MotionEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+                    .invoke(motionEvent, Display.DEFAULT_DISPLAY)
+            } catch (_: Throwable) {
+            }
+
+            var injected = false
+            val candidates = listOf(
+                "android.hardware.input.InputManagerGlobal",
+                "android.hardware.input.InputManager"
+            )
+            for (className in candidates) {
+                try {
+                    val managerClass = Class.forName(className)
+                    val getter = managerClass.getDeclaredMethod("getInstance").apply { isAccessible = true }
+                    val manager = getter.invoke(null)
+                    val inject = managerClass.getMethod(
+                        "injectInputEvent",
+                        InputEvent::class.java,
+                        Int::class.javaPrimitiveType
+                    )
+                    injected = inject.invoke(manager, motionEvent, 0) as? Boolean ?: false
+                    if (injected) break
+                } catch (_: Throwable) {
+                }
+            }
+            injected
+        } catch (e: Throwable) {
+            android.util.Log.w(TAG, "touch injection failed: " + describe(e))
+            false
+        } finally {
+            motionEvent?.recycle()
+        }
     }
 
     override fun createMirror(surface: Surface, width: Int, height: Int, density: Int): String {
