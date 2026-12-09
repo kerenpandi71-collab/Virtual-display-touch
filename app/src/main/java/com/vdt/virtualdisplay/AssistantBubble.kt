@@ -15,6 +15,7 @@ import android.widget.TextView
 internal class AssistantBubble(
     private val context: Context,
     private val windowManager: WindowManager,
+    private val windowType: Int,
     private val onStop: () -> Unit
 ) {
     private var bubble: TextView? = null
@@ -38,7 +39,7 @@ internal class AssistantBubble(
         }
         val params = WindowManager.LayoutParams(
             dp(52), dp(52),
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
