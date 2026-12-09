@@ -138,18 +138,19 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
 
     override fun releaseOverlayDisplay(spec: String) {
         if (spec.isBlank()) return
-        runCatching {
-            val current = Settings.Global.getString(context.contentResolver, OVERLAY_DISPLAY_DEVICES).orEmpty()
-            var removeOne = true
-            val remaining = current.split(';').filter { entry ->
-                if (removeOne && entry == spec) {
-                    removeOne = false
-                    false
-                } else entry.isNotBlank()
-            }
-            Settings.Global.putString(context.contentResolver, OVERLAY_DISPLAY_DEVICES, remaining.joinToString(";"))
-            android.util.Log.i(TAG, "overlay display released: ${spec}")
-        }.onFailure { android.util.Log.w(TAG, "overlay display cleanup failed", it) }
+        val current = Settings.Global.getString(context.contentResolver, OVERLAY_DISPLAY_DEVICES).orEmpty()
+        var removeOne = true
+        val remaining = current.split(';').filter { entry ->
+            if (removeOne && entry == spec) {
+                removeOne = false
+                false
+            } else entry.isNotBlank()
+        }
+        check(!removeOne) { "Overlay display spec tidak ditemukan saat cleanup" }
+        check(Settings.Global.putString(context.contentResolver, OVERLAY_DISPLAY_DEVICES, remaining.joinToString(";"))) {
+            "Settings.Global menolak penghapusan overlay display"
+        }
+        android.util.Log.i(TAG, "overlay display released: ${spec}")
     }
 
     override fun createMirror(surface: Surface, width: Int, height: Int, density: Int, sourceDisplayId: Int): String {
