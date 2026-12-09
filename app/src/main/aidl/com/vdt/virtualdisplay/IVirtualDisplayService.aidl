@@ -7,5 +7,7 @@ interface IVirtualDisplayService {
 
     int createMirror(in Surface surface, int width, int height, int density);
 
+    int runShell(in String[] cmd);
+
     void destroy();
 }

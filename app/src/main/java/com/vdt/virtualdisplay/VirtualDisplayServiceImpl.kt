@@ -50,6 +50,15 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         return if (display != null) 0 else -2
     }
 
+    override fun runShell(cmd: Array<String>): Int {
+        return try {
+            val process = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            process.waitFor()
+        } catch (e: Throwable) {
+            -1
+        }
+    }
+
     override fun destroy() {
         display?.release()
         display = null

@@ -73,7 +73,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         }
     }
 
-    private val binderDeadListener = Runnable {
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
         mainHandler.post {
             mirrorService = null
             Toast.makeText(this, R.string.shizuku_status_idle, Toast.LENGTH_SHORT).show()
@@ -326,10 +326,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     private fun bindMirrorService() {
         if (!ShizukuHelper.binderAlive()) return
         if (userServiceArgs == null) {
-            userServiceArgs = Shizuku.UserServiceArgs(packageName)
-                .processNameSuffix("mirror")
-                .version(BuildConfig.VERSION_CODE)
-                .debuggable(false)
+            userServiceArgs = ShizukuHelper.userServiceArgs(this)
         }
         try {
             Shizuku.bindUserService(userServiceArgs!!, connection)

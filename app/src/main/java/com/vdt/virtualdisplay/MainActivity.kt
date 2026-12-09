@@ -43,8 +43,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-    private val binderReceivedListener = Runnable { runOnUiThread { refreshStatus() } }
-    private val binderDeadListener = Runnable { runOnUiThread { refreshStatus() } }
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        runOnUiThread { refreshStatus() }
+    }
+
+    private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        runOnUiThread { refreshStatus() }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -200,12 +205,13 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.shizuku_status_denied, Toast.LENGTH_LONG).show()
             return
         }
-        val granted = ShizukuHelper.grantOverlayViaShizuku(this)
-        Toast.makeText(
-            this,
-            if (granted) R.string.shizuku_status_granted else R.string.shizuku_status_denied,
-            Toast.LENGTH_SHORT
-        ).show()
+        ShizukuHelper.grantOverlayViaShizuku(this) { granted ->
+            Toast.makeText(
+                this,
+                if (granted) R.string.shizuku_status_granted else R.string.shizuku_status_denied,
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private fun startOverlay() {
@@ -213,10 +219,18 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.shizuku_status_denied, Toast.LENGTH_LONG).show()
             return
         }
-        if (!ShizukuHelper.overlayGranted(this) && !ShizukuHelper.grantOverlayViaShizuku(this)) {
-            Toast.makeText(this, R.string.btn_grant_overlay, Toast.LENGTH_LONG).show()
+        if (!ShizukuHelper.overlayGranted(this)) {
+            ShizukuHelper.grantOverlayViaShizuku(this) { granted ->
+                if (granted) launchOverlay() else {
+                    Toast.makeText(this, R.string.btn_grant_overlay, Toast.LENGTH_LONG).show()
+                }
+            }
             return
         }
+        launchOverlay()
+    }
+
+    private fun launchOverlay() {
         val customMode = radioCustom.isChecked
         if (customMode) {
             val w = editWidth.text.toString().toIntOrNull() ?: 0
