@@ -11,7 +11,13 @@
     <string name="shizuku_status_granted">Shizuku: izin diberikan</string>
     <string name="shizuku_status_denied">Shizuku: izin belum diberikan</string>
     <string name="btn_shizuku">Izin Shizuku</string>
-    <string name="btn_grant_overlay">Izinkan Overlay via Shizuku</string>
+    <string name="btn_grant_overlay">Aktifkan Accessibility Desktop</string>
+    <string name="accessibility_service_description">Mengelola jendela desktop Virtual Display dan memantau perubahan jendela untuk kontrol desktop.</string>
+    <string name="accessibility_service_enabled">Accessibility Desktop: aktif</string>
+    <string name="accessibility_service_connecting">Accessibility Desktop: sedang menghubungkan…</string>
+    <string name="accessibility_service_disabled">Accessibility Desktop: belum diaktifkan</string>
+    <string name="accessibility_service_not_connected">Aktifkan layanan Accessibility Desktop terlebih dahulu.</string>
+    <string name="overlay_display_timeout">System overlay display tidak muncul. Periksa dukungan ROM dan izin Shizuku.</string>
     <string name="btn_start">Mulai Overlay</string>
     <string name="btn_stop">Hentikan Overlay</string>
     <string name="mode_title">Mode Resolusi</string>
