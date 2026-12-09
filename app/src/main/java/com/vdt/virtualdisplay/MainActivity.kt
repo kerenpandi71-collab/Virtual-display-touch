@@ -76,6 +76,11 @@ class MainActivity : AppCompatActivity() {
         Shizuku.addRequestPermissionResultListener(permissionResultListener)
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshStatus()
+    }
+
     override fun onDestroy() {
         Shizuku.removeBinderReceivedListener(binderReceivedListener)
         Shizuku.removeBinderDeadListener(binderDeadListener)
