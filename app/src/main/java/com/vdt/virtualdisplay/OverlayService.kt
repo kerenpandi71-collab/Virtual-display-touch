@@ -43,6 +43,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var windowManager: WindowManager
     private var root: FrameLayout? = null
+    private var assistantBubble: AssistantBubble? = null
     private var surfaceView: SurfaceView? = null
     private var inputWindow: View? = null
     private var inputWindowParams: WindowManager.LayoutParams? = null
@@ -102,6 +103,11 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             return START_NOT_STICKY
         }
         ensureOverlayView()
+        if (assistantBubble == null) {
+            assistantBubble = AssistantBubble(this, windowManager) {
+                stopSelf()
+            }.also { it.show() }
+        }
         return START_NOT_STICKY
     }
 
@@ -109,6 +115,8 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         isRunning = false
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(this)
         Shizuku.removeBinderDeadListener(binderDeadListener)
+        assistantBubble?.dismiss()
+        assistantBubble = null
         destroyMirror()
         root?.let { view ->
             try { windowManager.removeView(view) } catch (_: Throwable) {}
