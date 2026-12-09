@@ -16,7 +16,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.util.DisplayMetrics
 import android.view.Display
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -46,15 +45,15 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-
     private lateinit var windowManager: WindowManager
     private var root: FrameLayout? = null
     private var surfaceView: SurfaceView? = null
-    private var panel: View? = null
+    private var panelWindow: View? = null
 
     private var mirrorService: IVirtualDisplayService? = null
     private var userServiceArgs: Shizuku.UserServiceArgs? = null
     private var pendingSurface: Surface? = null
+    private var activeSurface: Surface? = null
 
     private var srcW = 0
     private var srcH = 0
@@ -72,12 +71,14 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
 
         override fun onServiceDisconnected(name: ComponentName?) {
             mirrorService = null
+            activeSurface = null
         }
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         mainHandler.post {
             mirrorService = null
+            activeSurface = null
             Toast.makeText(this, R.string.shizuku_status_idle, Toast.LENGTH_SHORT).show()
             stopSelf()
         }
@@ -100,7 +101,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             return START_NOT_STICKY
         }
         ensureOverlayView()
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -108,15 +109,15 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         Prefs.get(this).unregisterOnSharedPreferenceChangeListener(this)
         Shizuku.removeBinderDeadListener(binderDeadListener)
         destroyMirror()
-        root?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (_: Throwable) {
-            }
+        root?.let { view ->
+            try { windowManager.removeView(view) } catch (_: Throwable) {}
+        }
+        panelWindow?.let { view ->
+            try { windowManager.removeView(view) } catch (_: Throwable) {}
         }
         root = null
         surfaceView = null
-        panel = null
+        panelWindow = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -160,37 +161,49 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     private fun ensureOverlayView() {
         if (root != null) return
         val container = FrameLayout(this)
-        val sv = SurfaceView(this)
-        sv.holder.setFormat(PixelFormat.TRANSLUCENT)
-        sv.holder.addCallback(this)
-        sv.setZOrderOnTop(true)
+        val sv = SurfaceView(this).apply {
+            holder.setFormat(PixelFormat.OPAQUE)
+            holder.addCallback(this@OverlayService)
+            setZOrderOnTop(false)
+            setSecure(true)
+        }
         container.addView(
             sv,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
 
-        val panelView = LayoutInflater
-            .from(android.view.ContextThemeWrapper(this, R.style.Theme_VDT))
-            .inflate(R.layout.overlay_panel, container, false)
-        container.addView(
-            panelView,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END)
-        )
-        setupPanel(panelView)
-
-        val params = WindowManager.LayoutParams(
+        val renderParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_SECURE,
             PixelFormat.TRANSLUCENT
         )
+
+        val panelView = LayoutInflater
+            .from(android.view.ContextThemeWrapper(this, R.style.Theme_VDT))
+            .inflate(R.layout.overlay_panel, null, false)
+        setupPanel(panelView)
+        val panelParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+        }
+
         root = container
         surfaceView = sv
-        panel = panelView
-        windowManager.addView(container, params)
+        panelWindow = panelView
+        windowManager.addView(container, renderParams)
+        windowManager.addView(panelView, panelParams)
+        container.post { updateViewport() }
     }
 
     private fun setupPanel(panelView: View) {
@@ -213,6 +226,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
                     v.translationY = startTransY + event.rawY - downRawY
                     true
                 }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
                 else -> false
             }
         }
@@ -226,40 +240,16 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         seekOffsetX.progress = offsetToProgress(Prefs.offsetX(this))
         seekOffsetY.progress = offsetToProgress(Prefs.offsetY(this))
         seekScaleW.setOnSeekBarChangeListener(prefSeekListener { progress ->
-            Prefs.setScaleAndOffsets(
-                this,
-                progressToScale(progress),
-                Prefs.scaleH(this),
-                Prefs.offsetX(this),
-                Prefs.offsetY(this)
-            )
+            Prefs.setScaleAndOffsets(this, progressToScale(progress), Prefs.scaleH(this), Prefs.offsetX(this), Prefs.offsetY(this))
         })
         seekScaleH.setOnSeekBarChangeListener(prefSeekListener { progress ->
-            Prefs.setScaleAndOffsets(
-                this,
-                Prefs.scaleW(this),
-                progressToScale(progress),
-                Prefs.offsetX(this),
-                Prefs.offsetY(this)
-            )
+            Prefs.setScaleAndOffsets(this, Prefs.scaleW(this), progressToScale(progress), Prefs.offsetX(this), Prefs.offsetY(this))
         })
         seekOffsetX.setOnSeekBarChangeListener(prefSeekListener { progress ->
-            Prefs.setScaleAndOffsets(
-                this,
-                Prefs.scaleW(this),
-                Prefs.scaleH(this),
-                progressToOffset(progress),
-                Prefs.offsetY(this)
-            )
+            Prefs.setScaleAndOffsets(this, Prefs.scaleW(this), Prefs.scaleH(this), progressToOffset(progress), Prefs.offsetY(this))
         })
         seekOffsetY.setOnSeekBarChangeListener(prefSeekListener { progress ->
-            Prefs.setScaleAndOffsets(
-                this,
-                Prefs.scaleW(this),
-                Prefs.scaleH(this),
-                Prefs.offsetX(this),
-                progressToOffset(progress)
-            )
+            Prefs.setScaleAndOffsets(this, Prefs.scaleW(this), Prefs.scaleH(this), Prefs.offsetX(this), progressToOffset(progress))
         })
         panelView.findViewById<Button>(R.id.panelClose).setOnClickListener { stopSelf() }
     }
@@ -269,9 +259,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) onProgress(progress)
             }
-
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         }
     }
@@ -280,59 +268,86 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         mainHandler.post { applyLayout() }
     }
 
-    override fun surfaceCreated(holder: SurfaceHolder) {}
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        configureSurface(holder)
+    }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        dstW = width
-        dstH = height
+        val (wantedW, wantedH, wantedDensity) = resolveSourceSize()
+        if (wantedW <= 0 || wantedH <= 0 || wantedDensity <= 0) {
+            Toast.makeText(this, "Resolusi sumber tidak valid", Toast.LENGTH_LONG).show()
+            return
+        }
+        srcW = wantedW
+        srcH = wantedH
+        density = wantedDensity
+        if (width != srcW || height != srcH) {
+            holder.setFixedSize(srcW, srcH)
+            return
+        }
+        updateViewport()
         startMirror(holder.surface)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        destroyMirror()
+        activeSurface = null
         pendingSurface = null
+        destroyMirror()
+    }
+
+    private fun configureSurface(holder: SurfaceHolder) {
+        val (w, h, dpi) = resolveSourceSize()
+        if (w > 0 && h > 0 && dpi > 0) {
+            srcW = w
+            srcH = h
+            density = dpi
+            holder.setFixedSize(w, h)
+        }
+    }
+
+    private fun updateViewport() {
+        val container = root ?: return
+        val real = android.graphics.Point()
+        (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
+            .getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(real)
+        dstW = container.width.takeIf { it > 0 } ?: real.x
+        dstH = container.height.takeIf { it > 0 } ?: real.y
+        applyLayout()
     }
 
     private fun resolveSourceSize(): Triple<Int, Int, Int> {
         val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        val display = dm.getDisplay(Display.DEFAULT_DISPLAY)
         val point = android.graphics.Point()
-        display?.getRealSize(point)
-        val metrics: DisplayMetrics = resources.displayMetrics
-        val defaultDensity = metrics.densityDpi
+        dm.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(point)
+        val metrics = resources.displayMetrics
+        val realW = point.x.takeIf { it > 0 } ?: metrics.widthPixels
+        val realH = point.y.takeIf { it > 0 } ?: metrics.heightPixels
+        val defaultDensity = metrics.densityDpi.coerceAtLeast(1)
         return if (Prefs.mode(this) == Prefs.MODE_CUSTOM) {
-            val w = Prefs.customWidth(this, point.x)
-            val h = Prefs.customHeight(this, point.y)
-            Triple(w, h, Prefs.density(this, defaultDensity))
+            Triple(
+                Prefs.customWidth(this, realW),
+                Prefs.customHeight(this, realH),
+                Prefs.density(this, defaultDensity)
+            )
         } else {
-            Triple(point.x, point.y, defaultDensity)
+            Triple(realW, realH, defaultDensity)
         }
     }
 
     private fun startMirror(surface: Surface) {
         if (!surface.isValid) return
+        if (activeSurface === surface && mirrorService != null) return
         if (!ShizukuHelper.hasPermission()) {
             Toast.makeText(this, R.string.shizuku_status_denied, Toast.LENGTH_LONG).show()
             return
         }
-        val (w, h, dpi) = resolveSourceSize()
-        srcW = w
-        srcH = h
-        density = dpi
         pendingSurface = surface
-        if (mirrorService == null) {
-            bindMirrorService()
-        } else {
-            createMirror(surface)
-        }
+        if (mirrorService == null) bindMirrorService() else createMirror(surface)
     }
 
     private fun bindMirrorService() {
-        if (!ShizukuHelper.binderAlive()) return
-        if (mirrorBindTimeout != null) return
-        if (userServiceArgs == null) {
-            userServiceArgs = ShizukuHelper.userServiceArgs(this)
-        }
+        if (!ShizukuHelper.binderAlive() || mirrorBindTimeout != null) return
+        if (userServiceArgs == null) userServiceArgs = ShizukuHelper.userServiceArgs(this)
         try {
             Shizuku.bindUserService(userServiceArgs!!, connection)
         } catch (e: Throwable) {
@@ -352,32 +367,31 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
 
     private fun createMirror(surface: Surface) {
         val service = mirrorService ?: return
+        if (!surface.isValid) return
         val result = try {
             service.createMirror(surface, srcW, srcH, density)
         } catch (e: Throwable) {
             e.message ?: (e.javaClass.simpleName + " (IPC)")
         }
-        if (result != "OK") {
-            Toast.makeText(this, "Virtual display gagal: $result", Toast.LENGTH_LONG).show()
+        if (result == "OK") {
+            activeSurface = surface
+            mainHandler.post { applyLayout() }
+        } else {
+            activeSurface = null
+            Toast.makeText(this, "Virtual display gagal: " + result, Toast.LENGTH_LONG).show()
         }
-        mainHandler.post { applyLayout() }
     }
 
     private fun destroyMirror() {
         mirrorBindTimeout?.let { mainHandler.removeCallbacks(it) }
         mirrorBindTimeout = null
-        try {
-            mirrorService?.destroy()
-        } catch (_: Throwable) {
-        }
+        try { mirrorService?.destroy() } catch (_: Throwable) {}
         userServiceArgs?.let {
-            try {
-                Shizuku.unbindUserService(it, connection, true)
-            } catch (_: Throwable) {
-            }
+            try { Shizuku.unbindUserService(it, connection, true) } catch (_: Throwable) {}
         }
         mirrorService = null
         userServiceArgs = null
+        activeSurface = null
     }
 
     private fun applyLayout() {
@@ -390,17 +404,20 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             Prefs.offsetX(this), Prefs.offsetY(this),
             out
         )
-        sv.layoutParams = FrameLayout.LayoutParams(out[0].toInt(), out[1].toInt())
+        val params = sv.layoutParams as? FrameLayout.LayoutParams ?: return
+        val width = out[0].toInt().coerceAtLeast(1)
+        val height = out[1].toInt().coerceAtLeast(1)
+        if (params.width != width || params.height != height) {
+            params.width = width
+            params.height = height
+            sv.layoutParams = params
+        }
         sv.translationX = out[2]
         sv.translationY = out[3]
-        root?.requestLayout()
     }
 
     private fun scaleToProgress(scale: Float): Int = ((scale - 0.5f) * 100f).toInt().coerceIn(0, 100)
-
     private fun progressToScale(progress: Int): Float = 0.5f + progress / 100f
-
     private fun offsetToProgress(offset: Float): Int = ((offset + 1f) * 100f).toInt().coerceIn(0, 200)
-
     private fun progressToOffset(progress: Int): Float = (progress - 100) / 100f
 }
