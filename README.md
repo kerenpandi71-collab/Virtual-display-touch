@@ -1,60 +1,37 @@
 # Virtual Display Touch
 
-Aplikasi Android untuk membuat **overlay virtual display full screen** dengan izin **Shizuku**, lalu **memirror layar utama ke SurfaceView** di dalam overlay tersebut.
+Android full-screen display mirror using a Shizuku UserService and a dedicated SurfaceView.
 
-## Fitur
+## Rendering model
 
-- **Izin Shizuku**: virtual display dibuat oleh UserService Shizuku (berjalan sebagai `shell`, seperti scrcpy), dan izin overlay (`SYSTEM_ALERT_WINDOW`) juga bisa diberikan otomatis lewat `appops` Shizuku.
-- **Resolusi adaptif**: otomatis mengikuti resolusi real display utama.
-- **Resolusi custom**: lebar, tinggi, dan densitas (dpi) diisi manual.
-- **Pengaturan ukuran live**: slider lebar (%), tinggi (%), geser kiri/kanan, geser atas/bawah — bisa diatur dari panel mengambang di overlay atau dari aplikasi, langsung berlaku.
-- **Mirror ke SurfaceView**: Surface dari `SurfaceView` overlay dikirim lewat Binder ke UserService Shizuku, dipakai sebagai target `DisplayManager.createVirtualDisplay` dengan flag mirror (`PUBLIC | PRESENTATION | SECURE | AUTO_MIRROR | TRUSTED`).
-- **Rust core**: perhitungan layout (fit/scale/offset) dijalankan di library Rust `libvdt_core.so` via JNI, dengan fallback Kotlin murni bila `.so` tidak ada.
+- The shell UserService creates a virtual display that mirrors the default display.
+- The render overlay and its control panel are marked secure.
+- The virtual display is deliberately **not secure**, so Android excludes the secure overlay from mirrored content. This prevents the SurfaceView from capturing its own output and creating an endless mirror-within-mirror effect.
+- The render window is non-touchable, allowing normal touch input to pass through to the app underneath. The floating control panel is a separate touchable window.
+- The SurfaceHolder buffer is fixed to the configured virtual-display resolution. Resizing or moving the preview changes only the view bounds, not the virtual-display buffer.
 
-## Struktur
+## Features
 
-```
-app/src/main/java/com/vdt/virtualdisplay/
-  MainActivity.kt              UI pengaturan + izin Shizuku
-  OverlayService.kt            Overlay full screen + panel kontrol + mirror
-  VirtualDisplayServiceImpl.kt UserService Shizuku (shell uid) pembuat virtual display
-  ShizukuHelper.kt             Wrapper izin & appops Shizuku
-  NativeBridge.kt              JNI bridge ke Rust
-  LayoutMath.kt                Fallback perhitungan layout (tanpa Rust)
-  Prefs.kt / DisplayFlags.kt
-app/src/main/aidl/.../IVirtualDisplayService.aidl
-rust/                          Crate Rust (jni 0.21) untuk perhitungan layout
-.github/workflows/build.yml    CI: build Rust + APK debug
-```
+- Shizuku shell UserService; root is not required when Shizuku is running with wireless debugging.
+- Adaptive source resolution or custom width, height, and density.
+- Live preview scaling and horizontal/vertical positioning.
+- Explicit Stop cleanup for the virtual display, overlay windows, and Shizuku UserService.
+- Rust JNI geometry core with a Kotlin fallback.
 
 ## Build
 
-### GitHub Actions (otomatis)
+Pushes to main or manual workflow dispatch run the Build APK workflow. It compiles the Rust core for Android ABIs, builds the debug APK, and uploads it as the app-debug artifact.
 
-Push ke `main` (atau jalankan workflow manual) akan memicu [Build APK](.github/workflows/build.yml): Rust dicompile untuk `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86` via `cargo-ndk`, lalu `gradle assembleDebug`. APK tersedia sebagai artifact `app-debug` pada run workflow.
+## Use
 
-### Lokal
+1. Start Shizuku and grant the app Shizuku permission.
+2. Grant overlay permission.
+3. Choose adaptive or custom resolution.
+4. Start the overlay. The preview is non-touchable so taps pass through to the underlying display; the separate control panel remains interactive.
+5. Press Stop in the app or notification to release the display and remove both overlay windows.
 
-Butuh JDK 17, Android SDK, Rust, dan `cargo-ndk`:
+## Important limitation
 
-```bash
-cargo install cargo-ndk
-./build-rust.sh
-gradle assembleDebug
-```
+Touch input currently passes through at physical screen coordinates. It is not yet remapped to compensate for a scaled or repositioned preview. Accurate transformed touch injection is a separate implementation step and must be implemented and tested on-device before being described as working.
 
-Tanpa langkah `build-rust.sh`, aplikasi tetap jalan memakai fallback Kotlin.
-
-## Cara pakai
-
-1. Install **Shizuku** dan aktifkan (Wireless debugging / root).
-2. Buka aplikasi, tekan **Izin Shizuku**.
-3. Tekan **Izinkan Overlay via Shizuku** agar tidak perlu memberi izin "tampil di atas aplikasi lain" manual.
-4. Pilih mode resolusi (Adaptif atau Custom), atur slider bila perlu.
-5. Tekan **Mulai Overlay** — overlay full screen muncul berisi mirror layar; panel kontrol bisa digeser dan ditutup.
-
-## Catatan
-
-- Mirror menampilkan seluruh layar termasuk overlay itu sendiri, sehingga bisa terjadi efek "cermin bertumpuk" (hall of mirrors). Ini sifat dasar mirror display.
-- Overlay memakai `SurfaceView` transparan; sentuhan di area kosong lolos ke aplikasi di bawah, sentuhan di panel diserap panel.
-- Membutuhkan Android 8.0 (API 26) ke atas.
+Android 8.0 (API 26) or newer is required.
