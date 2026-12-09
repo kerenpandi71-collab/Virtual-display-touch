@@ -17,18 +17,13 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.view.Display
-import android.view.Gravity
-import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.SeekBar
-import android.widget.TextView
 import android.widget.Toast
 import rikka.shizuku.Shizuku
 
@@ -48,7 +43,6 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     private lateinit var windowManager: WindowManager
     private var root: FrameLayout? = null
     private var surfaceView: SurfaceView? = null
-    private var panelWindow: View? = null
     private var inputWindow: View? = null
     private var inputWindowParams: WindowManager.LayoutParams? = null
     private var touchDownTime = 0L
@@ -118,15 +112,11 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         root?.let { view ->
             try { windowManager.removeView(view) } catch (_: Throwable) {}
         }
-        panelWindow?.let { view ->
-            try { windowManager.removeView(view) } catch (_: Throwable) {}
-        }
         inputWindow?.let { view ->
             try { windowManager.removeView(view) } catch (_: Throwable) {}
         }
         root = null
         surfaceView = null
-        panelWindow = null
         inputWindow = null
         inputWindowParams = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -195,20 +185,6 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             PixelFormat.TRANSLUCENT
         )
 
-        val panelView = LayoutInflater
-            .from(android.view.ContextThemeWrapper(this, R.style.Theme_VDT))
-            .inflate(R.layout.overlay_panel, null, false)
-        setupPanel(panelView)
-        val panelParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-        }
-
         val inputView = View(this).apply {
             setOnTouchListener { _, event -> forwardPreviewTouch(event) }
             visibility = View.GONE
@@ -229,69 +205,9 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         surfaceView = sv
         inputWindow = inputView
         inputWindowParams = inputParams
-        panelWindow = panelView
         windowManager.addView(container, renderParams)
         windowManager.addView(inputView, inputParams)
-        windowManager.addView(panelView, panelParams)
         container.post { updateViewport() }
-    }
-
-    private fun setupPanel(panelView: View) {
-        val dragHandle = panelView.findViewById<TextView>(R.id.panelDrag)
-        var downRawX = 0f
-        var downRawY = 0f
-        var startTransX = 0f
-        var startTransY = 0f
-        dragHandle.setOnTouchListener { v, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downRawX = event.rawX
-                    downRawY = event.rawY
-                    startTransX = v.translationX
-                    startTransY = v.translationY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    v.translationX = startTransX + event.rawX - downRawX
-                    v.translationY = startTransY + event.rawY - downRawY
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
-                else -> false
-            }
-        }
-
-        val seekScaleW = panelView.findViewById<SeekBar>(R.id.panelSeekScaleW)
-        val seekScaleH = panelView.findViewById<SeekBar>(R.id.panelSeekScaleH)
-        val seekOffsetX = panelView.findViewById<SeekBar>(R.id.panelSeekOffsetX)
-        val seekOffsetY = panelView.findViewById<SeekBar>(R.id.panelSeekOffsetY)
-        seekScaleW.progress = scaleToProgress(Prefs.scaleW(this))
-        seekScaleH.progress = scaleToProgress(Prefs.scaleH(this))
-        seekOffsetX.progress = offsetToProgress(Prefs.offsetX(this))
-        seekOffsetY.progress = offsetToProgress(Prefs.offsetY(this))
-        seekScaleW.setOnSeekBarChangeListener(prefSeekListener { progress ->
-            Prefs.setScaleAndOffsets(this, progressToScale(progress), Prefs.scaleH(this), Prefs.offsetX(this), Prefs.offsetY(this))
-        })
-        seekScaleH.setOnSeekBarChangeListener(prefSeekListener { progress ->
-            Prefs.setScaleAndOffsets(this, Prefs.scaleW(this), progressToScale(progress), Prefs.offsetX(this), Prefs.offsetY(this))
-        })
-        seekOffsetX.setOnSeekBarChangeListener(prefSeekListener { progress ->
-            Prefs.setScaleAndOffsets(this, Prefs.scaleW(this), Prefs.scaleH(this), progressToOffset(progress), Prefs.offsetY(this))
-        })
-        seekOffsetY.setOnSeekBarChangeListener(prefSeekListener { progress ->
-            Prefs.setScaleAndOffsets(this, Prefs.scaleW(this), Prefs.scaleH(this), Prefs.offsetX(this), progressToOffset(progress))
-        })
-        panelView.findViewById<Button>(R.id.panelClose).setOnClickListener { stopSelf() }
-    }
-
-    private inline fun prefSeekListener(crossinline onProgress: (Int) -> Unit): SeekBar.OnSeekBarChangeListener {
-        return object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) onProgress(progress)
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-        }
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
