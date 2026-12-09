@@ -431,11 +431,19 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         try { mirrorService?.destroy() } catch (_: Throwable) {}
         val specToRelease = overlayDisplaySpec
             ?: getSharedPreferences(SESSION_PREFS, MODE_PRIVATE).getString(KEY_OVERLAY_SPEC, null)
-        if (!specToRelease.isNullOrBlank()) {
-            try { mirrorService?.releaseOverlayDisplay(specToRelease) } catch (_: Throwable) {}
+        var sourceDisplayReleased = specToRelease.isNullOrBlank()
+        if (!specToRelease.isNullOrBlank() && mirrorService != null) {
+            sourceDisplayReleased = runCatching {
+                mirrorService?.releaseOverlayDisplay(specToRelease)
+                true
+            }.getOrDefault(false)
         }
-        getSharedPreferences(SESSION_PREFS, MODE_PRIVATE).edit().remove(KEY_OVERLAY_SPEC).apply()
-        overlayDisplaySpec = null
+        if (sourceDisplayReleased) {
+            getSharedPreferences(SESSION_PREFS, MODE_PRIVATE).edit().remove(KEY_OVERLAY_SPEC).apply()
+            overlayDisplaySpec = null
+        } else {
+            overlayDisplaySpec = specToRelease
+        }
         sourceDisplayId = -1
         userServiceArgs?.let {
             try { Shizuku.unbindUserService(it, connection, true) } catch (_: Throwable) {}
