@@ -31,6 +31,10 @@ import rikka.shizuku.Shizuku
 class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSharedPreferenceChangeListener {
 
     companion object {
+        private const val SESSION_PREFS = "vdt_session"
+        private const val KEY_OVERLAY_SPEC = "overlay_display_spec"
+        private const val DISPLAY_TYPE_OVERLAY = 4
+
         const val ACTION_STOP = "com.vdt.virtualdisplay.STOP"
         private const val CHANNEL_ID = "vdt_mirror"
         private const val NOTIFICATION_ID = 1
@@ -41,7 +45,6 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private lateinit var windowManager: WindowManager
     private var root: FrameLayout? = null
     private var assistantBubble: AssistantBubble? = null
     private var surfaceView: SurfaceView? = null
@@ -68,7 +71,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             mirrorBindTimeout?.let { mainHandler.removeCallbacks(it) }
             mirrorBindTimeout = null
             mirrorService = IVirtualDisplayService.Stub.asInterface(binder)
-            pendingSurface?.let { createMirror(it) }
+            pendingSurface?.let { requestOverlayDisplay(it) }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -91,7 +94,6 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     override fun onCreate() {
         super.onCreate()
         isRunning = true
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         startAsForeground()
         Prefs.get(this).registerOnSharedPreferenceChangeListener(this)
         Shizuku.addBinderDeadListener(binderDeadListener)
@@ -103,11 +105,6 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             return START_NOT_STICKY
         }
         ensureOverlayView()
-        if (assistantBubble == null) {
-            assistantBubble = AssistantBubble(this, windowManager) {
-                stopSelf()
-            }.also { it.show() }
-        }
         return START_NOT_STICKY
     }
 
@@ -117,13 +114,9 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         Shizuku.removeBinderDeadListener(binderDeadListener)
         assistantBubble?.dismiss()
         assistantBubble = null
+        inputWindow?.let { view -> VdtAccessibilityService.removeOverlay(view) }
+        root?.let { view -> VdtAccessibilityService.removeOverlay(view) }
         destroyMirror()
-        root?.let { view ->
-            try { windowManager.removeView(view) } catch (_: Throwable) {}
-        }
-        inputWindow?.let { view ->
-            try { windowManager.removeView(view) } catch (_: Throwable) {}
-        }
         root = null
         surfaceView = null
         inputWindow = null
@@ -168,14 +161,25 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         }
     }
 
-    private fun ensureOverlayView() {
-        if (root != null) return
+    private fun ensureOverlayView(attempt: Int = 0) {
+        if (root != null) {
+            showAssistantBubble()
+            return
+        }
+        if (!VdtAccessibilityService.isConnected()) {
+            if (attempt < 24) {
+                mainHandler.postDelayed({ ensureOverlayView(attempt + 1) }, 250L)
+            } else {
+                Toast.makeText(this, R.string.accessibility_service_not_connected, Toast.LENGTH_LONG).show()
+                stopSelf()
+            }
+            return
+        }
         val container = FrameLayout(this)
         val sv = SurfaceView(this).apply {
             holder.setFormat(PixelFormat.OPAQUE)
             holder.addCallback(this@OverlayService)
             setZOrderOnTop(false)
-            setSecure(true)
         }
         container.addView(
             sv,
@@ -185,12 +189,11 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         val renderParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
 
@@ -203,8 +206,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_SECURE,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.LEFT
@@ -214,9 +216,37 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         surfaceView = sv
         inputWindow = inputView
         inputWindowParams = inputParams
-        windowManager.addView(container, renderParams)
-        windowManager.addView(inputView, inputParams)
+        if (!VdtAccessibilityService.addOverlay(container, renderParams)) {
+            root = null
+            surfaceView = null
+            inputWindow = null
+            inputWindowParams = null
+            Toast.makeText(this, R.string.accessibility_service_not_connected, Toast.LENGTH_LONG).show()
+            stopSelf()
+            return
+        }
+        if (!VdtAccessibilityService.addOverlay(inputView, inputParams)) {
+            VdtAccessibilityService.removeOverlay(container)
+            root = null
+            surfaceView = null
+            inputWindow = null
+            inputWindowParams = null
+            stopSelf()
+            return
+        }
         container.post { updateViewport() }
+        showAssistantBubble()
+    }
+
+    private fun showAssistantBubble() {
+        if (assistantBubble != null) return
+        val serviceContext = VdtAccessibilityService.serviceContext() ?: return
+        val wm = VdtAccessibilityService.windowManager() ?: return
+        assistantBubble = AssistantBubble(
+            serviceContext,
+            wm,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        ) { stopSelf() }.also { it.show() }
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
@@ -299,8 +329,10 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             Toast.makeText(this, R.string.shizuku_status_denied, Toast.LENGTH_LONG).show()
             return
         }
+        displayIdsBeforeRequest = (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager)
+            .displays.mapTo(mutableSetOf()) { it.displayId }
         pendingSurface = surface
-        if (mirrorService == null) bindMirrorService() else createMirror(surface)
+        if (mirrorService == null) bindMirrorService() else requestOverlayDisplay(surface)
     }
 
     private fun bindMirrorService() {
@@ -322,12 +354,61 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     }
 
     private var mirrorBindTimeout: Runnable? = null
+    private var overlayDisplaySpec: String? = null
+    private var sourceDisplayId = -1
+    private var displayIdsBeforeRequest: Set<Int> = emptySet()
+    private var displayPoll: Runnable? = null
 
-    private fun createMirror(surface: Surface) {
+    private fun requestOverlayDisplay(surface: Surface) {
+        val service = mirrorService ?: return
+        if (!surface.isValid) return
+        val staleSpec = getSharedPreferences(SESSION_PREFS, MODE_PRIVATE).getString(KEY_OVERLAY_SPEC, null)
+        if (!staleSpec.isNullOrBlank()) runCatching { service.releaseOverlayDisplay(staleSpec) }
+        val spec = try {
+            service.requestOverlayDisplay(srcW, srcH, density)
+        } catch (e: Throwable) {
+            "ERROR: " + (e.message ?: e.javaClass.simpleName)
+        }
+        if (spec.startsWith("ERROR:")) {
+            Toast.makeText(this, "Gagal membuat system overlay display: " + spec.removePrefix("ERROR:").trim(), Toast.LENGTH_LONG).show()
+            destroyMirror()
+            return
+        }
+        overlayDisplaySpec = spec
+        getSharedPreferences(SESSION_PREFS, MODE_PRIVATE).edit().putString(KEY_OVERLAY_SPEC, spec).apply()
+        waitForOverlayDisplay(surface, 0)
+    }
+
+    private fun waitForOverlayDisplay(surface: Surface, attempt: Int) {
+        if (!surface.isValid || pendingSurface !== surface) return
+        val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+        val source = dm.displays.firstOrNull { display ->
+            display.displayId != Display.DEFAULT_DISPLAY &&
+                display.displayId !in displayIdsBeforeRequest &&
+                runCatching {
+                    Display::class.java.getMethod("getType").invoke(display) as Int == DISPLAY_TYPE_OVERLAY
+                }.getOrDefault(false)
+        }
+        if (source != null) {
+            sourceDisplayId = source.displayId
+            createMirror(surface, source.displayId)
+            return
+        }
+        if (attempt >= 50) {
+            Toast.makeText(this, R.string.overlay_display_timeout, Toast.LENGTH_LONG).show()
+            destroyMirror()
+            return
+        }
+        val next = Runnable { waitForOverlayDisplay(surface, attempt + 1) }
+        displayPoll = next
+        mainHandler.postDelayed(next, 100L)
+    }
+
+    private fun createMirror(surface: Surface, displayId: Int) {
         val service = mirrorService ?: return
         if (!surface.isValid) return
         val result = try {
-            service.createMirror(surface, srcW, srcH, density)
+            service.createMirror(surface, srcW, srcH, density, displayId)
         } catch (e: Throwable) {
             e.message ?: (e.javaClass.simpleName + " (IPC)")
         }
@@ -337,14 +418,25 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             mainHandler.post { applyLayout() }
         } else {
             activeSurface = null
-            Toast.makeText(this, "Virtual display gagal: " + result, Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Mirror display gagal: " + result, Toast.LENGTH_LONG).show()
+            destroyMirror()
         }
     }
 
     private fun destroyMirror() {
+        displayPoll?.let { mainHandler.removeCallbacks(it) }
+        displayPoll = null
         mirrorBindTimeout?.let { mainHandler.removeCallbacks(it) }
         mirrorBindTimeout = null
         try { mirrorService?.destroy() } catch (_: Throwable) {}
+        val specToRelease = overlayDisplaySpec
+            ?: getSharedPreferences(SESSION_PREFS, MODE_PRIVATE).getString(KEY_OVERLAY_SPEC, null)
+        if (!specToRelease.isNullOrBlank()) {
+            try { mirrorService?.releaseOverlayDisplay(specToRelease) } catch (_: Throwable) {}
+        }
+        getSharedPreferences(SESSION_PREFS, MODE_PRIVATE).edit().remove(KEY_OVERLAY_SPEC).apply()
+        overlayDisplaySpec = null
+        sourceDisplayId = -1
         userServiceArgs?.let {
             try { Shizuku.unbindUserService(it, connection, true) } catch (_: Throwable) {}
         }
@@ -389,7 +481,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         params.width = sv.width
         params.height = sv.height
         try {
-            windowManager.updateViewLayout(input, params)
+            VdtAccessibilityService.updateOverlay(input, params)
         } catch (_: Throwable) {
         }
     }
@@ -416,7 +508,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             .coerceIn(0f, (inputH - 1).toFloat())
         val downTime = if (touchDownTime > 0L) touchDownTime else event.downTime
         val injected = try {
-            service.injectTouch(action, mappedX, mappedY, downTime, event.eventTime)
+            service.injectTouch(action, mappedX, mappedY, downTime, event.eventTime, sourceDisplayId)
         } catch (_: Throwable) {
             false
         }
