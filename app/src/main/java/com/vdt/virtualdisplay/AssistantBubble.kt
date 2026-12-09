@@ -9,7 +9,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
-import android.widget.PopupWindow
 import android.widget.TextView
 
 internal class AssistantBubble(
@@ -19,7 +18,7 @@ internal class AssistantBubble(
     private val onStop: () -> Unit
 ) {
     private var bubble: TextView? = null
-    private var menu: PopupWindow? = null
+    private var menu: LinearLayout? = null
 
     fun show() {
         if (bubble != null) return
@@ -59,7 +58,8 @@ internal class AssistantBubble(
 
     private fun toggleMenu() {
         menu?.let {
-            if (it.isShowing) { it.dismiss(); menu = null; return }
+            dismissMenu()
+            return
         }
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -69,6 +69,7 @@ internal class AssistantBubble(
                 setColor(Color.rgb(29, 33, 42))
                 setStroke(dp(1), Color.argb(70, 255, 255, 255))
             }
+            elevation = dp(12).toFloat()
         }
         addAction(panel, "Pengaturan") {
             context.startActivity(
@@ -78,14 +79,29 @@ internal class AssistantBubble(
             )
         }
         addAction(panel, "Hentikan Virtual Display", onStop)
-        val popup = PopupWindow(panel, dp(220), WindowManager.LayoutParams.WRAP_CONTENT, true).apply {
-            isOutsideTouchable = true
-            elevation = dp(12).toFloat()
+        val params = WindowManager.LayoutParams(
+            dp(236), WindowManager.LayoutParams.WRAP_CONTENT,
+            windowType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = dp(14)
+            y = dp(172)
         }
-        menu = popup
-        val anchor = bubble ?: return
-        try { popup.showAtLocation(anchor, Gravity.TOP or Gravity.END, dp(14), dp(168)) }
-        catch (_: Throwable) { menu = null }
+        try {
+            windowManager.addView(panel, params)
+            menu = panel
+        } catch (_: Throwable) {
+            menu = null
+        }
+    }
+
+    private fun dismissMenu() {
+        menu?.let { try { windowManager.removeView(it) } catch (_: Throwable) {} }
+        menu = null
     }
 
     private fun addAction(parent: LinearLayout, label: String, action: () -> Unit) {
@@ -98,8 +114,7 @@ internal class AssistantBubble(
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                menu?.dismiss()
-                menu = null
+                dismissMenu()
                 action()
             }
         }
@@ -107,8 +122,7 @@ internal class AssistantBubble(
     }
 
     fun dismiss() {
-        menu?.dismiss()
-        menu = null
+        dismissMenu()
         bubble?.let { try { windowManager.removeView(it) } catch (_: Throwable) {} }
         bubble = null
     }
