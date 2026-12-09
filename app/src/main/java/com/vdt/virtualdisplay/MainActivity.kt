@@ -11,9 +11,11 @@ import android.widget.RadioGroup
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.google.android.material.tabs.TabLayout
 import rikka.shizuku.Shizuku
 
 class MainActivity : AppCompatActivity() {
@@ -33,6 +35,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var radioAdaptive: RadioButton
     private lateinit var radioCustom: RadioButton
     private lateinit var groupMode: RadioGroup
+    private lateinit var tabs: TabLayout
+    private lateinit var pageVirtual: View
+    private lateinit var pageSettings: View
 
     private val permissionResultListener =
         Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
@@ -56,6 +61,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         bindViews()
+        setupTabs()
         loadPrefsToViews()
         setupListeners()
         refreshStatus()
@@ -88,6 +94,9 @@ class MainActivity : AppCompatActivity() {
         radioAdaptive = findViewById(R.id.radioAdaptive)
         radioCustom = findViewById(R.id.radioCustom)
         groupMode = findViewById(R.id.groupMode)
+        tabs = findViewById(R.id.mainTabs)
+        pageVirtual = findViewById(R.id.pageVirtual)
+        pageSettings = findViewById(R.id.pageSettings)
     }
 
     private fun loadPrefsToViews() {
@@ -107,6 +116,22 @@ class MainActivity : AppCompatActivity() {
         seekOffsetX.progress = ((Prefs.offsetX(this) + 1f) * 100f).toInt().coerceIn(0, 200)
         seekOffsetY.progress = ((Prefs.offsetY(this) + 1f) * 100f).toInt().coerceIn(0, 200)
         updateLabels()
+    }
+
+    private fun setupTabs() {
+        tabs.addTab(tabs.newTab().setText(R.string.tab_virtual))
+        tabs.addTab(tabs.newTab().setText(R.string.tab_settings))
+        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) {
+                val showVirtual = tab.position == 0
+                pageVirtual.visibility = if (showVirtual) View.VISIBLE else View.GONE
+                pageSettings.visibility = if (showVirtual) View.GONE else View.VISIBLE
+            }
+            override fun onTabUnselected(tab: TabLayout.Tab) {}
+            override fun onTabReselected(tab: TabLayout.Tab) {}
+        })
+        pageVirtual.visibility = View.VISIBLE
+        pageSettings.visibility = View.GONE
     }
 
     private fun setupListeners() {
