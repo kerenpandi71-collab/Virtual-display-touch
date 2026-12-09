@@ -49,6 +49,10 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     private var root: FrameLayout? = null
     private var surfaceView: SurfaceView? = null
     private var panelWindow: View? = null
+    private var inputWindow: View? = null
+    private var inputWindowParams: WindowManager.LayoutParams? = null
+    private var touchDownTime = 0L
+    private var touchInjectionWarningShown = false
 
     private var mirrorService: IVirtualDisplayService? = null
     private var userServiceArgs: Shizuku.UserServiceArgs? = null
@@ -115,9 +119,14 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         panelWindow?.let { view ->
             try { windowManager.removeView(view) } catch (_: Throwable) {}
         }
+        inputWindow?.let { view ->
+            try { windowManager.removeView(view) } catch (_: Throwable) {}
+        }
         root = null
         surfaceView = null
         panelWindow = null
+        inputWindow = null
+        inputWindowParams = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
@@ -198,10 +207,29 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             gravity = Gravity.TOP or Gravity.END
         }
 
+        val inputView = View(this).apply {
+            setOnTouchListener { _, event -> forwardPreviewTouch(event) }
+            visibility = View.GONE
+        }
+        val inputParams = WindowManager.LayoutParams(
+            1, 1,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_SECURE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+        }
+
         root = container
         surfaceView = sv
+        inputWindow = inputView
+        inputWindowParams = inputParams
         panelWindow = panelView
         windowManager.addView(container, renderParams)
+        windowManager.addView(inputView, inputParams)
         windowManager.addView(panelView, panelParams)
         container.post { updateViewport() }
     }
@@ -290,6 +318,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        inputWindow?.visibility = View.GONE
         activeSurface = null
         pendingSurface = null
         destroyMirror()
@@ -375,6 +404,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         }
         if (result == "OK") {
             activeSurface = surface
+            inputWindow?.visibility = View.VISIBLE
             mainHandler.post { applyLayout() }
         } else {
             activeSurface = null
@@ -392,6 +422,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         mirrorService = null
         userServiceArgs = null
         activeSurface = null
+        inputWindow?.visibility = View.GONE
     }
 
     private fun applyLayout() {
@@ -414,6 +445,60 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
         }
         sv.translationX = out[2]
         sv.translationY = out[3]
+        sv.post { updateInputWindowBounds() }
+    }
+
+    private fun updateInputWindowBounds() {
+        val sv = surfaceView ?: return
+        val input = inputWindow ?: return
+        val params = inputWindowParams ?: return
+        if (sv.width <= 0 || sv.height <= 0) return
+        val location = IntArray(2)
+        sv.getLocationOnScreen(location)
+        params.x = location[0]
+        params.y = location[1]
+        params.width = sv.width
+        params.height = sv.height
+        try {
+            windowManager.updateViewLayout(input, params)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun forwardPreviewTouch(event: MotionEvent): Boolean {
+        val service = mirrorService ?: return true
+        val sv = surfaceView ?: return true
+        if (srcW <= 0 || srcH <= 0 || sv.width <= 0 || sv.height <= 0) return true
+        if (event.pointerCount > 1) return true
+
+        val action = when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN,
+            MotionEvent.ACTION_MOVE,
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> event.actionMasked
+            else -> return true
+        }
+        if (action == MotionEvent.ACTION_DOWN) touchDownTime = event.downTime
+        val location = IntArray(2)
+        sv.getLocationOnScreen(location)
+        val mappedX = ((event.rawX - location[0]) * srcW / sv.width)
+            .coerceIn(0f, (srcW - 1).toFloat())
+        val mappedY = ((event.rawY - location[1]) * srcH / sv.height)
+            .coerceIn(0f, (srcH - 1).toFloat())
+        val downTime = if (touchDownTime > 0L) touchDownTime else event.downTime
+        val injected = try {
+            service.injectTouch(action, mappedX, mappedY, downTime, event.eventTime)
+        } catch (_: Throwable) {
+            false
+        }
+        if (!injected && !touchInjectionWarningShown) {
+            touchInjectionWarningShown = true
+            Toast.makeText(this, "Input injection ditolak oleh sistem", Toast.LENGTH_LONG).show()
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            touchDownTime = 0L
+        }
+        return true
     }
 
     private fun scaleToProgress(scale: Float): Int = ((scale - 0.5f) * 100f).toInt().coerceIn(0, 100)
