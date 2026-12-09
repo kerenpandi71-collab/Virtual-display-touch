@@ -31,23 +31,30 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         return intArrayOf(point.x, point.y)
     }
 
-    override fun createMirror(surface: Surface, width: Int, height: Int, density: Int): Int {
+    override fun createMirror(surface: Surface, width: Int, height: Int, density: Int): String {
         destroy()
-        if (!surface.isValid || width <= 0 || height <= 0 || density <= 0) return -1
+        if (!surface.isValid) return "Surface tidak valid"
+        if (width <= 0 || height <= 0 || density <= 0) return "Ukuran tidak valid: ${width}x${height} @$density"
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-        display = try {
-            dm.createVirtualDisplay(
-                "vdt-mirror",
-                width,
-                height,
-                density,
-                surface,
-                DisplayFlags.MIRROR_FLAGS
-            )
-        } catch (e: Throwable) {
-            null
+        val attempts = listOf(
+            "mirror+trusted+secure" to DisplayFlags.MIRROR_FLAGS,
+            "mirror+trusted" to (DisplayFlags.PUBLIC or DisplayFlags.PRESENTATION or DisplayFlags.AUTO_MIRROR or DisplayFlags.TRUSTED),
+            "mirror" to (DisplayFlags.PUBLIC or DisplayFlags.PRESENTATION or DisplayFlags.AUTO_MIRROR)
+        )
+        var lastError: String = "unknown"
+        for ((label, flags) in attempts) {
+            try {
+                display = dm.createVirtualDisplay("vdt-mirror", width, height, density, surface, flags)
+            } catch (e: Throwable) {
+                lastError = "$label: ${e.message ?: e.javaClass.simpleName}"
+                android.util.Log.e("VdtService", "createVirtualDisplay $label failed", e)
+                display = null
+                continue
+            }
+            if (display != null) return "OK"
+            lastError = "$label: returned null"
         }
-        return if (display != null) 0 else -2
+        return lastError
     }
 
     override fun runShell(cmd: Array<String>): Int {

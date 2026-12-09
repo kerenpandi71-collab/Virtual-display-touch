@@ -5,7 +5,7 @@ import android.view.Surface;
 interface IVirtualDisplayService {
     int[] getDisplaySize();
 
-    int createMirror(in Surface surface, int width, int height, int density);
+    String createMirror(in Surface surface, int width, int height, int density);
 
     int runShell(in String[] cmd);
 

@@ -34,8 +34,10 @@ object ShizukuHelper {
     fun userServiceArgs(context: Context): Shizuku.UserServiceArgs =
         Shizuku.UserServiceArgs(ComponentName(context, VirtualDisplayServiceImpl::class.java))
             .processNameSuffix("mirror")
-            .version(BuildConfig.VERSION_CODE)
+            .version(SERVICE_VERSION)
             .debuggable(false)
+
+    const val SERVICE_VERSION = 2
 
     fun grantOverlayViaShizuku(context: Context, onResult: (Boolean) -> Unit) {
         if (!hasPermission()) {

@@ -64,6 +64,8 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
 
     private val connection = object : android.content.ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            mirrorBindTimeout?.let { mainHandler.removeCallbacks(it) }
+            mirrorBindTimeout = null
             mirrorService = IVirtualDisplayService.Stub.asInterface(binder)
             pendingSurface?.let { createMirror(it) }
         }
@@ -327,6 +329,7 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
 
     private fun bindMirrorService() {
         if (!ShizukuHelper.binderAlive()) return
+        if (mirrorBindTimeout != null) return
         if (userServiceArgs == null) {
             userServiceArgs = ShizukuHelper.userServiceArgs(this)
         }
@@ -334,20 +337,35 @@ class OverlayService : Service(), SurfaceHolder.Callback, SharedPreferences.OnSh
             Shizuku.bindUserService(userServiceArgs!!, connection)
         } catch (e: Throwable) {
             Toast.makeText(this, e.message ?: "bind failed", Toast.LENGTH_LONG).show()
+            return
         }
+        mirrorBindTimeout = Runnable {
+            mirrorBindTimeout = null
+            if (mirrorService == null && pendingSurface != null) {
+                Toast.makeText(this, "Shizuku service tidak merespons", Toast.LENGTH_LONG).show()
+            }
+        }
+        mainHandler.postDelayed(mirrorBindTimeout!!, 8000)
     }
+
+    private var mirrorBindTimeout: Runnable? = null
 
     private fun createMirror(surface: Surface) {
         val service = mirrorService ?: return
-        try {
+        val result = try {
             service.createMirror(surface, srcW, srcH, density)
-            mainHandler.post { applyLayout() }
         } catch (e: Throwable) {
-            Toast.makeText(this, e.message ?: "create mirror failed", Toast.LENGTH_LONG).show()
+            e.message ?: (e.javaClass.simpleName + " (IPC)")
         }
+        if (result != "OK") {
+            Toast.makeText(this, "Virtual display gagal: $result", Toast.LENGTH_LONG).show()
+        }
+        mainHandler.post { applyLayout() }
     }
 
     private fun destroyMirror() {
+        mirrorBindTimeout?.let { mainHandler.removeCallbacks(it) }
+        mirrorBindTimeout = null
         try {
             mirrorService?.destroy()
         } catch (_: Throwable) {
