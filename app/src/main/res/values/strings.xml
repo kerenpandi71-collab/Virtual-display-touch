@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Virtual Display Touch</string>
+    <string name="tab_virtual">Virtual Display</string>
+    <string name="tab_settings">Pengaturan</string>
+    <string name="virtual_tab_hint">Virtual Display berjalan terpisah dari halaman pengaturan. Ubah ukuran dan posisi melalui tab Pengaturan.</string>
     <string name="shizuku_status_idle">Shizuku: belum terhubung</string>
     <string name="shizuku_status_granted">Shizuku: izin diberikan</string>
     <string name="shizuku_status_denied">Shizuku: izin belum diberikan</string>
