@@ -9,7 +9,7 @@ import android.view.Display
 import android.view.Surface
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
-import java.lang.reflect.Proxy
+
 
 class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
 
@@ -148,7 +148,7 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         val config = builderType.getMethod("build").invoke(builder)
 
         val callbackBinder: IBinder = Binder()
-        val proxy = Proxy.newProxyInstance(
+        val proxy = java.lang.reflect.Proxy.newProxyInstance(
             callbackType.classLoader,
             arrayOf(callbackType),
             CallbackHandler(callbackBinder)
