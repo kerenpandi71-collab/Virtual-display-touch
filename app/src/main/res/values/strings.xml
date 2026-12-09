@@ -3,6 +3,9 @@
     <string name="app_name">Virtual Display Touch</string>
     <string name="tab_virtual">Virtual Display</string>
     <string name="tab_settings">Pengaturan</string>
+    <string name="secondary_launcher_scanning">Memeriksa secondary launcher…</string>
+    <string name="secondary_launcher_none">Tidak ditemukan aktivitas SECONDARY_HOME yang valid.</string>
+    <string name="secondary_launcher_title">Secondary launcher terdeteksi:</string>
     <string name="virtual_tab_hint">Virtual Display berjalan terpisah dari halaman pengaturan. Ubah ukuran dan posisi melalui tab Pengaturan.</string>
     <string name="shizuku_status_idle">Shizuku: belum terhubung</string>
     <string name="shizuku_status_granted">Shizuku: izin diberikan</string>
