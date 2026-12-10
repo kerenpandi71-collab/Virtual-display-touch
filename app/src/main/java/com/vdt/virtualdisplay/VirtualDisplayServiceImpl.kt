@@ -325,11 +325,18 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
             ?: return ERR_PREFIX + "intent tanpa component"
         DiagLog.info("Launch", "launchApp: id=$displayId -> $component (via am start)")
         return try {
-            val process = ProcessBuilder(
-                "am", "start", "--display", displayId.toString(), "-n", component
-            ).redirectErrorStream(true).start()
-            val output = process.inputStream.bufferedReader().use { it.readText().trim() }
-            val code = process.waitFor()
+            val withMode = runAm(displayId, component, true)
+            val output: String
+            val code: Int
+            if (withMode.second != 0 && withMode.first.contains("Unknown option")) {
+                DiagLog.info("Launch", "am start tanpa --windowingMode (opsi tidak dikenal)")
+                val plain = runAm(displayId, component, false)
+                output = plain.first
+                code = plain.second
+            } else {
+                output = withMode.first
+                code = withMode.second
+            }
             DiagLog.info("Launch", "am start exit=$code: ${output.take(200)}")
             val errorLine = output.lineSequence()
                 .firstOrNull { it.contains("Error") || it.contains("Exception") }
@@ -345,6 +352,18 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
             DiagLog.error("Launch", "launch di display $displayId gagal: ${describe(e)}")
             ERR_PREFIX + describe(e)
         }
+    }
+
+    private fun runAm(displayId: Int, component: String, withWindowingMode: Boolean): Pair<String, Int> {
+        val cmd = mutableListOf("am", "start", "--display", displayId.toString())
+        if (withWindowingMode) {
+            cmd += listOf("--windowingMode", "1")
+        }
+        cmd += listOf("-n", component)
+        val process = ProcessBuilder(cmd).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().use { it.readText().trim() }
+        val code = process.waitFor()
+        return Pair(output, code)
     }
 
     private fun taskInfos(atm: Any): List<Any> {
@@ -370,10 +389,30 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
         }
     }
 
+    private fun taskToken(task: Any): Any? {
+        for (name in listOf("getWindowContainerToken", "getToken")) {
+            try {
+                return task.javaClass.getMethod(name).invoke(task)
+            } catch (e: Throwable) {
+            }
+        }
+        for (name in listOf("token", "mToken")) {
+            try {
+                return task.javaClass.getField(name).get(task)
+            } catch (e: Throwable) {
+            }
+        }
+        return null
+    }
+
     private fun applyFullscreen(task: Any): Boolean {
         return try {
-            val token = task.javaClass.getMethod("getWindowContainerToken").invoke(task)
-                ?: return false
+            val token = taskToken(task)
+            if (token == null) {
+                DiagLog.error("Launch", "forceFullscreen: token task tidak ditemukan di ${task.javaClass.simpleName}")
+                return false
+            }
+            DiagLog.info("Launch", "forceFullscreen: token=${token.javaClass.simpleName}")
             val wctClass = Class.forName("android.window.WindowContainerTransaction")
             val wct = wctClass.getDeclaredConstructor().newInstance()
             wctClass.getMethod("setWindowingMode", token.javaClass, Int::class.javaPrimitiveType)
@@ -507,7 +546,7 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
         private const val INJECT_WAIT_FOR_RESULT = 1
         const val OK_PREFIX = "OK:"
         const val ERR_PREFIX = "ERR:"
-        const val SERVICE_VERSION_TAG = "v10"
+        const val SERVICE_VERSION_TAG = "v11"
         private const val WINDOWING_MODE_FULLSCREEN = 1
     }
 }
