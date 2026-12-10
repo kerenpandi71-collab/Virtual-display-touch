@@ -16,9 +16,7 @@ import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 
-class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
-
-    private lateinit var context: Context
+class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayService.Stub() {
 
     private var manager: Any? = null
     private var createMethod: Method? = null
@@ -42,17 +40,10 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
 
     private val displays = ConcurrentHashMap<Int, DisplayEntry>()
 
-    @Suppress("unused")
-    fun onCreate(context: Context) {
-        this.context = context
+    init {
         DiagLog.info("Shell", "UserService start: uid=${android.os.Process.myUid()} model=${Build.MODEL} sdk=${Build.VERSION.SDK_INT}")
         setupHiddenDisplayApi()
         setupHiddenInputApi()
-    }
-
-    @Suppress("unused")
-    fun onDestroy() {
-        destroy()
     }
 
     private fun setupHiddenDisplayApi() {
@@ -132,6 +123,15 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
     }
 
     override fun createDisplay(surface: Surface, width: Int, height: Int, density: Int): String {
+        return try {
+            createDisplayInner(surface, width, height, density)
+        } catch (e: Throwable) {
+            DiagLog.error("Display", "createDisplay UNCAUGHT: ${describe(e)}")
+            ERR_PREFIX + describe(e)
+        }
+    }
+
+    private fun createDisplayInner(surface: Surface, width: Int, height: Int, density: Int): String {
         if (!surface.isValid) return ERR_PREFIX + "Surface tidak valid"
         if (width <= 0 || height <= 0 || density <= 0) {
             return ERR_PREFIX + "Ukuran tidak valid: ${width}x${height} @$density"
@@ -167,6 +167,7 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
                 }
             }
         }
+        DiagLog.info("Display", "[$callId] jalur hidden selesai tanpa sukses, coba API publik")
         val dm = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         for (flags in ladder) {
             try {
@@ -408,6 +409,6 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         private const val INJECT_WAIT_FOR_RESULT = 1
         const val OK_PREFIX = "OK:"
         const val ERR_PREFIX = "ERR:"
-        const val SERVICE_VERSION_TAG = "v7"
+        const val SERVICE_VERSION_TAG = "v8"
     }
 }
