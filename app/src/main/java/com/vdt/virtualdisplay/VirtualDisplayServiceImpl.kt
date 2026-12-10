@@ -337,6 +337,7 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
                 DiagLog.error("Launch", "am start gagal di display $displayId: ${errorLine ?: output.take(120)}")
                 ERR_PREFIX + (errorLine ?: "am start exit=$code")
             } else {
+                forceFullscreenWindowing(displayId, component)
                 DiagLog.ok("Launch", "$component diluncurkan di display $displayId")
                 OK_PREFIX + displayId
             }
@@ -344,6 +345,87 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
             DiagLog.error("Launch", "launch di display $displayId gagal: ${describe(e)}")
             ERR_PREFIX + describe(e)
         }
+    }
+
+    private fun taskInfos(atm: Any): List<Any> {
+        return try {
+            @Suppress("UNCHECKED_CAST")
+            atm.javaClass.getMethod("getTasks", Int::class.javaPrimitiveType)
+                .invoke(atm, 30) as List<Any>
+        } catch (e: Throwable) {
+            @Suppress("UNCHECKED_CAST")
+            atm.javaClass.getMethod("getAllRootTaskInfos").invoke(atm) as List<Any>
+        }
+    }
+
+    private fun infoInt(info: Any, getter: String, field: String): Int {
+        try {
+            return info.javaClass.getMethod(getter).invoke(info) as Int
+        } catch (e: Throwable) {
+            try {
+                return info.javaClass.getField(field).getInt(info)
+            } catch (e2: Throwable) {
+                return Int.MIN_VALUE
+            }
+        }
+    }
+
+    private fun applyFullscreen(task: Any): Boolean {
+        return try {
+            val token = task.javaClass.getMethod("getWindowContainerToken").invoke(task)
+                ?: return false
+            val wctClass = Class.forName("android.window.WindowContainerTransaction")
+            val wct = wctClass.getDeclaredConstructor().newInstance()
+            wctClass.getMethod("setWindowingMode", token.javaClass, Int::class.javaPrimitiveType)
+                .invoke(wct, token, WINDOWING_MODE_FULLSCREEN)
+            Class.forName("android.window.WindowOrganizer")
+                .getMethod("applyTransaction", wctClass)
+                .invoke(null, wct)
+            true
+        } catch (e: Throwable) {
+            DiagLog.error("Launch", "forceFullscreen apply gagal: ${describe(e)}")
+            false
+        }
+    }
+
+    private fun forceFullscreenWindowing(displayId: Int, component: String) {
+        val atm = try {
+            Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
+        } catch (e: Throwable) {
+            DiagLog.error("Launch", "forceFullscreen: ActivityTaskManager.getService gagal: ${describe(e)}")
+            return
+        }
+        var lastState = "task belum muncul"
+        loop@ for (attempt in 1..6) {
+            val task = taskInfos(atm).lastOrNull {
+                infoInt(it, "getDisplayId", "displayId") == displayId
+            }
+            if (task == null) {
+                Thread.sleep(250)
+                continue@loop
+            }
+            val mode = infoInt(task, "getWindowingMode", "windowingMode")
+            lastState = "windowingMode=$mode"
+            if (mode == WINDOWING_MODE_FULLSCREEN) {
+                DiagLog.ok("Launch", "forceFullscreen: task sudah fullscreen (percobaan $attempt)")
+                return
+            }
+            DiagLog.info("Launch", "forceFullscreen: $component paksa fullscreen (mode=$mode, percobaan $attempt)")
+            if (applyFullscreen(task)) {
+                Thread.sleep(250)
+                val after = taskInfos(atm).lastOrNull {
+                    infoInt(it, "getDisplayId", "displayId") == displayId
+                }?.let { infoInt(it, "getWindowingMode", "windowingMode") }
+                if (after == WINDOWING_MODE_FULLSCREEN) {
+                    DiagLog.ok("Launch", "forceFullscreen: freeform AOSP dimatikan di display $displayId")
+                } else {
+                    DiagLog.error("Launch", "forceFullscreen terkirim tapi mode masih $after — dekorasi AOSP bisa muncul")
+                }
+                return
+            }
+            Thread.sleep(250)
+        }
+        DiagLog.error("Launch", "forceFullscreen gagal: $lastState — freeform AOSP bisa muncul di display $displayId")
     }
 
     override fun injectTouch(event: MotionEvent, displayId: Int): String {
@@ -425,6 +507,7 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
         private const val INJECT_WAIT_FOR_RESULT = 1
         const val OK_PREFIX = "OK:"
         const val ERR_PREFIX = "ERR:"
-        const val SERVICE_VERSION_TAG = "v9"
+        const val SERVICE_VERSION_TAG = "v10"
+        private const val WINDOWING_MODE_FULLSCREEN = 1
     }
 }
