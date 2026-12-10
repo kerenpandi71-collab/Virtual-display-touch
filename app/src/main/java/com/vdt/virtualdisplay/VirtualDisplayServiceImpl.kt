@@ -508,6 +508,53 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
     override fun ping(): String =
         "$SERVICE_VERSION_TAG|uid=${android.os.Process.myUid()}|pid=${android.os.Process.myPid()}|entries=${DiagLog.count()}|displays=${displays.size}"
 
+    override fun closeDisplay(displayId: Int, packageName: String) {
+        DiagLog.info("Window", "closeDisplay: id=$displayId package=$packageName")
+        if (packageName.isNotBlank()) {
+            runCatching {
+                val atm = Class.forName("android.app.ActivityTaskManager")
+                    .getMethod("getService").invoke(null)
+                val removeTask = atm.javaClass.methods.firstOrNull {
+                    it.name == "removeTask" && it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
+                }
+                if (removeTask == null) {
+                    DiagLog.error("Window", "ActivityTaskManager.removeTask tidak tersedia")
+                } else {
+                    val matching = taskInfos(atm).filter { task ->
+                        infoInt(task, "getDisplayId", "displayId") == displayId &&
+                            taskPackage(task) == packageName
+                    }
+                    for (task in matching) {
+                        val taskId = infoInt(task, "getTaskId", "taskId")
+                        if (taskId != Int.MIN_VALUE) {
+                            val removed = removeTask.invoke(atm, taskId)
+                            DiagLog.info("Window", "task $taskId package=$packageName removeTask=$removed")
+                        }
+                    }
+                }
+            }.onFailure {
+                DiagLog.error("Window", "cleanup task gagal: " + describe(it))
+            }
+        }
+        releaseDisplay(displayId)
+    }
+
+    private fun taskPackage(task: Any): String? {
+        for (name in listOf("getTopActivity", "getBaseActivity")) {
+            try {
+                val component = task.javaClass.getMethod(name).invoke(task) as? android.content.ComponentName
+                if (component != null) return component.packageName
+            } catch (_: Throwable) {}
+        }
+        for (name in listOf("topActivity", "baseActivity")) {
+            try {
+                val component = task.javaClass.getField(name).get(task) as? android.content.ComponentName
+                if (component != null) return component.packageName
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
     override fun releaseDisplay(displayId: Int) {
         val entry = displays.remove(displayId) ?: return
         DiagLog.info("Display", "releaseDisplay: id=$displayId")
@@ -546,7 +593,7 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
         private const val INJECT_WAIT_FOR_RESULT = 1
         const val OK_PREFIX = "OK:"
         const val ERR_PREFIX = "ERR:"
-        const val SERVICE_VERSION_TAG = "v11"
+        const val SERVICE_VERSION_TAG = "v12"
         private const val WINDOWING_MODE_FULLSCREEN = 1
     }
 }
