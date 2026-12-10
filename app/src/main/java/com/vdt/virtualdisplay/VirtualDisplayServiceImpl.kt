@@ -1,6 +1,5 @@
 package com.vdt.virtualdisplay
 
-import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.graphics.Point
@@ -39,6 +38,7 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
     )
 
     private val displays = ConcurrentHashMap<Int, DisplayEntry>()
+    private val resizeLogAt = ConcurrentHashMap<Int, Long>()
 
     init {
         DiagLog.info("Shell", "UserService start: uid=${android.os.Process.myUid()} model=${Build.MODEL} sdk=${Build.VERSION.SDK_INT}")
@@ -276,7 +276,12 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
     override fun resizeDisplay(displayId: Int, width: Int, height: Int, density: Int): String {
         val entry = displays[displayId] ?: return ERR_PREFIX + "display $displayId tidak ditemukan"
         if (width <= 0 || height <= 0 || density <= 0) return ERR_PREFIX + "Ukuran tidak valid"
-        DiagLog.info("Display", "resizeDisplay: id=$displayId -> ${width}x${height}@$density")
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = resizeLogAt[displayId] ?: 0L
+        if (now - last > 500L) {
+            resizeLogAt[displayId] = now
+            DiagLog.info("Display", "resizeDisplay: id=$displayId -> ${width}x${height}@$density")
+        }
         if (manager != null && resizeMethod != null && entry.publicDisplay == null) {
             try {
                 val args = resizeMethod!!.parameterTypes.mapIndexed { index, type ->
@@ -316,14 +321,25 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
     override fun launchApp(displayId: Int, intent: Intent): String {
         if (Build.VERSION.SDK_INT < 28) return ERR_PREFIX + "butuh Android 9+"
         val entry = displays[displayId] ?: return ERR_PREFIX + "display $displayId tidak ditemukan"
-        val launch = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        DiagLog.info("Launch", "launchApp: id=$displayId -> ${intent.component?.flattenToString() ?: intent}")
+        val component = intent.component?.flattenToString()
+            ?: return ERR_PREFIX + "intent tanpa component"
+        DiagLog.info("Launch", "launchApp: id=$displayId -> $component (via am start)")
         return try {
-            val options = ActivityOptions.makeBasic()
-            options.setLaunchDisplayId(displayId)
-            context.startActivity(launch, options.toBundle())
-            DiagLog.ok("Launch", "startActivity terkirim ke display $displayId")
-            OK_PREFIX + displayId
+            val process = ProcessBuilder(
+                "am", "start", "--display", displayId.toString(), "-n", component
+            ).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().use { it.readText().trim() }
+            val code = process.waitFor()
+            DiagLog.info("Launch", "am start exit=$code: ${output.take(200)}")
+            val errorLine = output.lineSequence()
+                .firstOrNull { it.contains("Error") || it.contains("Exception") }
+            if (code != 0 || errorLine != null) {
+                DiagLog.error("Launch", "am start gagal di display $displayId: ${errorLine ?: output.take(120)}")
+                ERR_PREFIX + (errorLine ?: "am start exit=$code")
+            } else {
+                DiagLog.ok("Launch", "$component diluncurkan di display $displayId")
+                OK_PREFIX + displayId
+            }
         } catch (e: Throwable) {
             DiagLog.error("Launch", "launch di display $displayId gagal: ${describe(e)}")
             ERR_PREFIX + describe(e)
@@ -409,6 +425,6 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
         private const val INJECT_WAIT_FOR_RESULT = 1
         const val OK_PREFIX = "OK:"
         const val ERR_PREFIX = "ERR:"
-        const val SERVICE_VERSION_TAG = "v8"
+        const val SERVICE_VERSION_TAG = "v9"
     }
 }
