@@ -1,0 +1,327 @@
+package com.vdt.virtualdisplay
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.IBinder
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import java.util.concurrent.Executors
+
+class AppWindowController(private val service: PillService) {
+
+    private val windows = mutableListOf<AppWindow>()
+
+    fun launch(label: String, intent: Intent) {
+        val mirror = service.mirrorService()
+        if (mirror == null) {
+            service.toast("Shizuku service belum siap, mencoba lagi...")
+            service.bindMirror { launch(label, intent) }
+            return
+        }
+        val screen = service.screenSize()
+        val out = FloatArray(4)
+        NativeBridge.computeLayout(
+            PillService.APP_DISPLAY_W, PillService.APP_DISPLAY_H,
+            screen.x - 48, screen.y - 120, 0, 1f, 1f, 0f, 0f, out
+        )
+        val window = AppWindow(this, service, label, intent, out[0].toInt(), out[1].toInt())
+        windows.add(window)
+        window.show()
+    }
+
+    fun remove(window: AppWindow) {
+        windows.remove(window)
+    }
+
+    fun closeAll() {
+        for (window in windows.toList()) {
+            window.close()
+        }
+    }
+
+    fun resizeDisplay(displayId: Int, width: Int, height: Int, density: Int) {
+        val mirror = service.mirrorService() ?: return
+        Thread {
+            runCatching { mirror.resizeDisplay(displayId, width, height, density) }
+        }.start()
+    }
+
+    fun releaseDisplay(displayId: Int) {
+        val mirror = service.mirrorService() ?: return
+        Thread {
+            runCatching { mirror.releaseDisplay(displayId) }
+        }.start()
+    }
+}
+
+class AppWindow(
+    private val controller: AppWindowController,
+    private val service: PillService,
+    private val label: String,
+    private val launchIntent: Intent,
+    initW: Int,
+    initH: Int
+) {
+
+    private val context: Context = service
+    private val density = context.resources.displayMetrics.density
+    private val dpi = context.resources.displayMetrics.densityDpi
+    private val titleBarPx = (34 * density).toInt()
+    private val minContentW = (240 * density).toInt()
+    private val minContentH = (180 * density).toInt()
+
+    private val windowManager = service.windowManager()
+    private val injectExecutor = Executors.newSingleThreadExecutor()
+
+    private val root: LinearLayout
+    private val content: FrameLayout
+    private val surfaceView: SurfaceView
+    private var params: WindowManager.LayoutParams
+
+    private var displayId = -1
+    private var contentW = initW
+    private var contentH = initH
+    private var closed = false
+
+    init {
+        root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xE6141820.toInt(), 10 * density)
+        }
+        val titleBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+            setBackgroundColor(0xFF3D8BFF.toInt())
+        }
+        val titleText = TextView(context).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val closeButton = TextView(context).apply {
+            text = "×"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            setPadding((12 * density).toInt(), 0, (12 * density).toInt(), 0)
+        }
+        titleBar.addView(
+            titleText,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        )
+        titleBar.addView(
+            closeButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        content = FrameLayout(context)
+        surfaceView = SurfaceView(context)
+        surfaceView.holder.setFormat(PixelFormat.OPAQUE)
+        surfaceView.holder.addCallback(SurfaceCallback())
+        content.addView(
+            surfaceView,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        val grip = View(context).apply { background = rounded(0x88FFFFFF.toInt(), 4 * density) }
+        content.addView(
+            grip,
+            FrameLayout.LayoutParams((22 * density).toInt(), (22 * density).toInt(), Gravity.BOTTOM or Gravity.END)
+        )
+        root.addView(titleBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, titleBarPx))
+        root.addView(
+            content,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
+
+        params = WindowManager.LayoutParams(
+            initW,
+            initH + titleBarPx,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            val screen = service.screenSize()
+            x = ((screen.x - initW) / 2).coerceAtLeast(0)
+            y = ((screen.y - initH) / 2).coerceAtLeast(0)
+        }
+
+        closeButton.setOnClickListener { close() }
+        setupTitleDrag(titleBar)
+        setupResize(grip)
+        setupSurfaceTouch()
+    }
+
+    private fun rounded(color: Int, radiusPx: Float): GradientDrawable =
+        GradientDrawable().apply { setColor(color); cornerRadius = radiusPx }
+
+    fun show() {
+        windowManager.addView(root, params)
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        if (displayId != -1) {
+            controller.releaseDisplay(displayId)
+        }
+        injectExecutor.shutdown()
+        runCatching { windowManager.removeView(root) }
+        controller.remove(this)
+    }
+
+    private fun update() {
+        runCatching { windowManager.updateViewLayout(root, params) }
+    }
+
+    private fun setupTitleDrag(titleBar: LinearLayout) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0
+        var startY = 0
+        var dragging = false
+        titleBar.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    dragging = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (dragging || dx * dx + dy * dy > 64f) {
+                        dragging = true
+                        params.x = startX + dx.toInt()
+                        params.y = startY + dy.toInt()
+                        update()
+                    }
+                    true
+                }
+                else -> dragging
+            }
+        }
+    }
+
+    private fun setupResize(grip: View) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startW = 0
+        var startH = 0
+        grip.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startW = params.width
+                    startH = params.height
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.width = (startW + (event.rawX - downRawX).toInt()).coerceAtLeast(minContentW)
+                    params.height = (startH + (event.rawY - downRawY).toInt()).coerceAtLeast(minContentH + titleBarPx)
+                    update()
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    contentW = params.width
+                    contentH = params.height - titleBarPx
+                    if (displayId != -1) {
+                        controller.resizeDisplay(displayId, contentW, contentH, dpi)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun setupSurfaceTouch() {
+        surfaceView.setOnTouchListener { view, event ->
+            if (displayId == -1) return@setOnTouchListener false
+            val copy = MotionEvent.obtain(event)
+            val sx = contentW / view.width.toFloat()
+            val sy = contentH / view.height.toFloat()
+            if (sx != 1f || sy != 1f) {
+                val matrix = Matrix()
+                matrix.postScale(sx, sy)
+                copy.transform(matrix)
+            }
+            val targetId = displayId
+            injectExecutor.execute {
+                runCatching { service.mirrorService()?.injectTouch(copy, targetId) }
+                copy.recycle()
+            }
+            true
+        }
+    }
+
+    private inner class SurfaceCallback : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {}
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            contentW = width
+            contentH = height
+            ensureDisplay(holder.surface)
+        }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            if (displayId != -1 && !closed) {
+                controller.releaseDisplay(displayId)
+                displayId = -1
+            }
+        }
+    }
+
+    private fun ensureDisplay(surface: Surface) {
+        if (closed) return
+        val mirror = service.mirrorService()
+        if (mirror == null) {
+            service.toast("Shizuku service belum siap")
+            return
+        }
+        if (displayId != -1) {
+            controller.resizeDisplay(displayId, contentW, contentH, dpi)
+            return
+        }
+        Thread {
+            val created = runCatching { mirror.createDisplay(surface, contentW, contentH, dpi) }
+                .getOrElse { "ERR:${it.message}" }
+            if (closed) {
+                if (created.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
+                    runCatching { mirror.releaseDisplay(created.substringAfter(':').toInt()) }
+                }
+                return@Thread
+            }
+            if (!created.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
+                service.toast("Gagal buat display: $created")
+                return@Thread
+            }
+            displayId = created.substringAfter(':').toInt()
+            val launched = runCatching { mirror.launchApp(displayId, launchIntent) }
+                .getOrElse { "ERR:${it.message}" }
+            if (!launched.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
+                service.toast("Gagal luncurkan $label: $launched")
+            }
+        }.start()
+    }
+}

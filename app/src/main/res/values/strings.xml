@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Virtual Display Touch</string>
+    <string name="shizuku_status_idle">Shizuku: belum terhubung</string>
+    <string name="shizuku_status_granted">Shizuku: izin diberikan</string>
+    <string name="shizuku_status_denied">Shizuku: izin belum diberikan</string>
+    <string name="btn_shizuku">Izin Shizuku</string>
+    <string name="btn_grant_overlay">Izinkan Overlay via Shizuku</string>
+    <string name="btn_start">Mulai Pill</string>
+    <string name="btn_stop">Hentikan</string>
+    <string name="pill_started_hint">Pill aktif — geser di sisi layar, tap untuk membuka daftar aplikasi</string>
+    <string name="app_list_title">Buka aplikasi di jendela</string>
+    <string name="app_list_empty">Tidak ada aplikasi launcher</string>
+    <string name="hint">Butuh Shizuku aktif. Aplikasi diluncurkan di display virtual (bukan freeform AOSP), dirender ke jendela overlay yang bisa digeser dan di-resize.</string>
+    <string name="notification_title">Virtual Display aktif</string>
+    <string name="notification_text">Pill sidebar berjalan</string>
+</resources>
