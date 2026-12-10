@@ -305,7 +305,8 @@ class AppWindow(
         }
         Thread {
             val created = runCatching { mirror.createDisplay(surface, contentW, contentH, dpi) }
-                .getOrElse { "ERR:${it.message}" }
+                .getOrElse { "ERR:${describe(it)}" }
+                ?: "ERR:Shizuku service tidak merespons (null)"
             if (closed) {
                 if (created.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
                     runCatching { mirror.releaseDisplay(created.substringAfter(':').toInt()) }
@@ -316,12 +317,25 @@ class AppWindow(
                 service.toast("Gagal buat display: $created")
                 return@Thread
             }
-            displayId = created.substringAfter(':').toInt()
+            displayId = created.substringAfter(':').toIntOrNull() ?: -1
+            if (displayId == -1) {
+                service.toast("Gagal buat display: id tidak valid ($created)")
+                return@Thread
+            }
             val launched = runCatching { mirror.launchApp(displayId, launchIntent) }
-                .getOrElse { "ERR:${it.message}" }
+                .getOrElse { "ERR:${describe(it)}" }
+                ?: "ERR:Shizuku service tidak merespons (null)"
             if (!launched.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
                 service.toast("Gagal luncurkan $label: $launched")
             }
         }.start()
+    }
+
+    private fun describe(e: Throwable): String {
+        var cause: Throwable = e
+        while (cause is java.lang.reflect.InvocationTargetException && cause.cause != null) {
+            cause = cause.cause!!
+        }
+        return cause.message ?: cause.javaClass.simpleName
     }
 }
