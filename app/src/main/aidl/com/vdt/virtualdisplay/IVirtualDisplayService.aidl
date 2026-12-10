@@ -21,6 +21,8 @@ interface IVirtualDisplayService {
 
     void clearDiagLogs();
 
+    void closeDisplay(int displayId, String packageName);
+
     void releaseDisplay(int displayId);
 
     void destroy();
