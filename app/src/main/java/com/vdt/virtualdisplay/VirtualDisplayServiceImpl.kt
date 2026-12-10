@@ -136,13 +136,17 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         if (width <= 0 || height <= 0 || density <= 0) {
             return ERR_PREFIX + "Ukuran tidak valid: ${width}x${height} @$density"
         }
-        DiagLog.info("Display", "createDisplay: ${width}x${height}@$density surface=${surface.isValid}")
+        val callId = callCounter.incrementAndGet()
+        DiagLog.info("Display", "[$callId] createDisplay: ${width}x${height}@$density surface=${surface.isValid}")
         val ladder = displayFlagsLadder()
         var lastError = "unknown"
         if (manager != null && createMethod != null) {
+            DiagLog.info("Display", "[$callId] jalur hidden tersedia, ${ladder.size} kombinasi flag")
             for (flags in ladder) {
+                DiagLog.info("Display", "[$callId] coba hidden flags=0x${flags.toString(16)}")
                 try {
-                    val id = createViaHiddenApi(surface, width, height, density, flags)
+                    val id = createViaHiddenApi(surface, width, height, density, flags, callId)
+                    DiagLog.info("Display", "[$callId] hidden invoke selesai, id=$id")
                     if (id != null && id >= 0) {
                         DiagLog.ok("Display", "hidden create sukses id=$id flags=0x${flags.toString(16)}")
                         displays[id] = DisplayEntry(
@@ -197,15 +201,21 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
 
     private var callbackProxy: Any? = null
     private var callbackBinder: IBinder? = null
+    private val callCounter = java.util.concurrent.atomic.AtomicLong(0)
 
-    private fun createViaHiddenApi(surface: Surface, width: Int, height: Int, density: Int, flags: Int): Int? {
+    private fun createViaHiddenApi(surface: Surface, width: Int, height: Int, density: Int, flags: Int, callId: Long): Int? {
+        DiagLog.info("Display", "[$callId] hidden step 1: load Builder class")
         val builderType = Class.forName("$HIDDEN_CONFIG\$Builder")
         val builder = builderType
             .getConstructor(String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
             .newInstance("vdt-app", width, height, density)
+        DiagLog.info("Display", "[$callId] hidden step 2: builder ok")
         builderType.getMethod("setSurface", Surface::class.java).invoke(builder, surface)
+        DiagLog.info("Display", "[$callId] hidden step 3: surface ok")
         builderType.getMethod("setFlags", Int::class.javaPrimitiveType).invoke(builder, flags)
+        DiagLog.info("Display", "[$callId] hidden step 4: flags ok")
         val config = builderType.getMethod("build").invoke(builder)
+        DiagLog.info("Display", "[$callId] hidden step 5: config built")
 
         val proxyBinder: IBinder = Binder()
         val proxy = java.lang.reflect.Proxy.newProxyInstance(
@@ -213,6 +223,7 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
             arrayOf(callbackType),
             CallbackHandler(proxyBinder)
         )
+        DiagLog.info("Display", "[$callId] hidden step 6: callback proxy ok")
         val args = createMethod!!.parameterTypes.map { type ->
             when {
                 configType!!.isAssignableFrom(type) -> config
@@ -220,7 +231,9 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
                 else -> defaultArgument(type)
             }
         }
+        DiagLog.info("Display", "[$callId] hidden step 7: invoke IDisplayManager.createVirtualDisplay")
         val result = createMethod!!.invoke(manager, *args.toTypedArray())
+        DiagLog.info("Display", "[$callId] hidden step 8: invoke kembali, result=$result")
         return if (result is Number && result.toInt() >= 0) {
             callbackProxy = proxy
             callbackBinder = proxyBinder
@@ -354,7 +367,8 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         DiagLog.clear()
     }
 
-    override fun ping(): String = SERVICE_VERSION_TAG
+    override fun ping(): String =
+        "$SERVICE_VERSION_TAG|uid=${android.os.Process.myUid()}|pid=${android.os.Process.myPid()}|entries=${DiagLog.count()}|displays=${displays.size}"
 
     override fun releaseDisplay(displayId: Int) {
         val entry = displays.remove(displayId) ?: return
@@ -394,6 +408,6 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         private const val INJECT_WAIT_FOR_RESULT = 1
         const val OK_PREFIX = "OK:"
         const val ERR_PREFIX = "ERR:"
-        const val SERVICE_VERSION_TAG = "v6"
+        const val SERVICE_VERSION_TAG = "v7"
     }
 }
