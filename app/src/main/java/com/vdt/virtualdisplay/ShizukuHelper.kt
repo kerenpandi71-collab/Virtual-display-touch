@@ -37,7 +37,7 @@ object ShizukuHelper {
             .version(SERVICE_VERSION)
             .debuggable(false)
 
-    const val SERVICE_VERSION = 4
+    const val SERVICE_VERSION = 5
 
     fun grantOverlayViaShizuku(context: Context, onResult: (Boolean) -> Unit) {
         if (!hasPermission()) {
@@ -77,5 +77,48 @@ object ShizukuHelper {
             val result = ok && overlayGranted(context)
             Handler(Looper.getMainLooper()).post { onResult(result) }
         }.start()
+    }
+
+    private fun withUserService(context: Context, onResult: (IVirtualDisplayService?) -> Unit) {
+        Thread {
+            val latch = CountDownLatch(1)
+            var service: IVirtualDisplayService? = null
+            val args = userServiceArgs(context)
+            val conn = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                    service = IVirtualDisplayService.Stub.asInterface(binder)
+                    latch.countDown()
+                }
+
+                override fun onServiceDisconnected(name: ComponentName?) {}
+            }
+            var connected = false
+            try {
+                Shizuku.bindUserService(args, conn)
+                connected = latch.await(8, TimeUnit.SECONDS)
+                try {
+                    Shizuku.unbindUserService(args, conn, true)
+                } catch (_: Throwable) {
+                }
+            } catch (e: Throwable) {
+                Log.e(TAG, "withUserService failed", e)
+            }
+            val result = if (connected) service else null
+            Handler(Looper.getMainLooper()).post { onResult(result) }
+        }.start()
+    }
+
+    fun fetchServiceLogs(context: Context, onResult: (String?) -> Unit) {
+        withUserService(context) { svc ->
+            val logs = svc?.let { runCatching { it.diagLogs }.getOrNull() }
+            onResult(logs)
+        }
+    }
+
+    fun clearServiceLogs(context: Context, onDone: () -> Unit) {
+        withUserService(context) { svc ->
+            svc?.let { runCatching { it.clearDiagLogs() } }
+            Handler(Looper.getMainLooper()).post { onDone() }
+        }
     }
 }

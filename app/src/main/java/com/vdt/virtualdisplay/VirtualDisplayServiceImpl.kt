@@ -45,6 +45,7 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
     @Suppress("unused")
     fun onCreate(context: Context) {
         this.context = context
+        DiagLog.info("Shell", "UserService start: uid=${android.os.Process.myUid()} model=${Build.MODEL} sdk=${Build.VERSION.SDK_INT}")
         setupHiddenDisplayApi()
         setupHiddenInputApi()
     }
@@ -82,11 +83,17 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
                         method.parameterTypes.firstOrNull()?.isAssignableFrom(callbackType!!) == true
                 }
         } catch (e: Throwable) {
-            android.util.Log.w(TAG, "hidden display API unavailable: ${describe(e)}")
+            DiagLog.error("Shell", "hidden display API tidak tersedia: ${describe(e)}")
             manager = null
             createMethod = null
             releaseMethod = null
             resizeMethod = null
+        }
+        if (manager != null) {
+            DiagLog.ok(
+                "Shell",
+                "hidden display API siap: create=${createMethod != null} resize=${resizeMethod != null} release=${releaseMethod != null}"
+            )
         }
     }
 
@@ -100,10 +107,13 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
             injectMethod = inputClass.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
             setDisplayIdMethod = InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
         } catch (e: Throwable) {
-            android.util.Log.w(TAG, "hidden input API unavailable: ${describe(e)}")
+            DiagLog.error("Shell", "hidden input API tidak tersedia: ${describe(e)}")
             inputManager = null
             injectMethod = null
             setDisplayIdMethod = null
+        }
+        if (inputManager != null) {
+            DiagLog.ok("Shell", "hidden input API siap (injectInputEvent + setDisplayId)")
         }
     }
 
@@ -126,6 +136,7 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         if (width <= 0 || height <= 0 || density <= 0) {
             return ERR_PREFIX + "Ukuran tidak valid: ${width}x${height} @$density"
         }
+        DiagLog.info("Display", "createDisplay: ${width}x${height}@$dpi surface=${surface.isValid}")
         val ladder = displayFlagsLadder()
         var lastError = "unknown"
         if (manager != null && createMethod != null) {
@@ -133,6 +144,7 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
                 try {
                     val id = createViaHiddenApi(surface, width, height, density, flags)
                     if (id != null && id >= 0) {
+                        DiagLog.ok("Display", "hidden create sukses id=$id flags=0x${flags.toString(16)}")
                         displays[id] = DisplayEntry(
                             callbackProxy!!,
                             callbackBinder!!,
@@ -144,10 +156,10 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
                         android.util.Log.i(TAG, "created hidden display id=$id flags=0x${flags.toString(16)}")
                         return OK_PREFIX + id
                     }
-                    lastError = "hidden id=$id flags=0x${flags.toString(16)}"
+                    DiagLog.error("Display", lastError)
                 } catch (e: Throwable) {
                     lastError = "hidden flags=0x${flags.toString(16)}: ${describe(e)}"
-                    android.util.Log.e(TAG, "hidden create failed", e)
+                    DiagLog.error("Display", "hidden create gagal: $lastError")
                 }
             }
         }
@@ -158,15 +170,17 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
                 if (vd != null) {
                     val id = vd.display.displayId
                     displays[id] = DisplayEntry(Any(), Binder(), vd, width, height, density)
-                    android.util.Log.i(TAG, "created public display id=$id flags=0x${flags.toString(16)}")
+                    DiagLog.ok("Display", "public create sukses id=$id flags=0x${flags.toString(16)}")
                     return OK_PREFIX + id
                 }
                 lastError = "public flags=0x${flags.toString(16)}: returned null"
+                DiagLog.error("Display", lastError)
             } catch (e: Throwable) {
                 lastError = "public flags=0x${flags.toString(16)}: ${describe(e)}"
-                android.util.Log.e(TAG, "public create failed", e)
+                DiagLog.error("Display", "public create gagal: $lastError")
             }
         }
+        DiagLog.error("Display", "createDisplay GAGAL SEMUA jalur: $lastError")
         return ERR_PREFIX + lastError
     }
 
@@ -248,6 +262,7 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
     override fun resizeDisplay(displayId: Int, width: Int, height: Int, density: Int): String {
         val entry = displays[displayId] ?: return ERR_PREFIX + "display $displayId tidak ditemukan"
         if (width <= 0 || height <= 0 || density <= 0) return ERR_PREFIX + "Ukuran tidak valid"
+        DiagLog.info("Display", "resizeDisplay: id=$displayId -> ${width}x${height}@$density")
         if (manager != null && resizeMethod != null && entry.publicDisplay == null) {
             try {
                 val args = resizeMethod!!.parameterTypes.mapIndexed { index, type ->
@@ -288,13 +303,15 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         if (Build.VERSION.SDK_INT < 28) return ERR_PREFIX + "butuh Android 9+"
         val entry = displays[displayId] ?: return ERR_PREFIX + "display $displayId tidak ditemukan"
         val launch = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        DiagLog.info("Launch", "launchApp: id=$displayId -> ${intent.component?.flattenToString() ?: intent}")
         return try {
             val options = ActivityOptions.makeBasic()
             options.setLaunchDisplayId(displayId)
             context.startActivity(launch, options.toBundle())
+            DiagLog.ok("Launch", "startActivity terkirim ke display $displayId")
             OK_PREFIX + displayId
         } catch (e: Throwable) {
-            android.util.Log.e(TAG, "launch on display $displayId failed", e)
+            DiagLog.error("Launch", "launch di display $displayId gagal: ${describe(e)}")
             ERR_PREFIX + describe(e)
         }
     }
@@ -306,24 +323,40 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         return try {
             setDisplayIdMethod!!.invoke(event, displayId)
             val accepted = injectMethod!!.invoke(inputManager, event, INJECT_WAIT_FOR_RESULT) as Boolean
-            if (accepted) OK_PREFIX + displayId else ERR_PREFIX + "event ditolak InputDispatcher"
+            if (accepted) {
+                OK_PREFIX + displayId
+            } else {
+                DiagLog.error("Input", "inject ditolak InputDispatcher (display=$displayId action=${event.actionMasked})")
+                ERR_PREFIX + "event ditolak InputDispatcher"
+            }
         } catch (e: Throwable) {
-            android.util.Log.e(TAG, "inject failed", e)
+            DiagLog.error("Input", "inject gagal: ${describe(e)}")
             ERR_PREFIX + describe(e)
         }
     }
 
     override fun runShell(cmd: Array<String>): Int {
+        DiagLog.info("Shell", "runShell: ${cmd.joinToString(" ")}")
         return try {
             val process = ProcessBuilder(*cmd).redirectErrorStream(true).start()
-            process.waitFor()
+            val code = process.waitFor()
+            DiagLog.info("Shell", "runShell selesai: exit=$code")
+            code
         } catch (e: Throwable) {
+            DiagLog.error("Shell", "runShell gagal: ${describe(e)}")
             -1
         }
     }
 
+    override fun getDiagLogs(): String = DiagLog.snapshot()
+
+    override fun clearDiagLogs() {
+        DiagLog.clear()
+    }
+
     override fun releaseDisplay(displayId: Int) {
         val entry = displays.remove(displayId) ?: return
+        DiagLog.info("Display", "releaseDisplay: id=$displayId")
         if (manager != null && releaseMethod != null && entry.publicDisplay == null) {
             try {
                 releaseMethod!!.invoke(manager, entry.callbackProxy)

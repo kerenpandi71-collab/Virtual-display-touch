@@ -8,6 +8,13 @@
     <string name="btn_grant_overlay">Izinkan Overlay via Shizuku</string>
     <string name="btn_start">Mulai Pill</string>
     <string name="btn_stop">Hentikan</string>
+    <string name="btn_logs">Log Diagnosis (%1$d)</string>
+    <string name="log_title">Log Diagnosis</string>
+    <string name="log_refresh">Refresh</string>
+    <string name="log_copy">Copy</string>
+    <string name="log_clear">Bersihkan</string>
+    <string name="log_close">Tutup</string>
+    <string name="log_copied">Log dikopi ke clipboard</string>
     <string name="pill_started_hint">Pill aktif — geser di sisi layar, tap untuk membuka daftar aplikasi</string>
     <string name="app_list_title">Buka aplikasi di jendela</string>
     <string name="app_list_empty">Tidak ada aplikasi launcher</string>

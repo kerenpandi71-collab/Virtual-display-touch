@@ -42,6 +42,7 @@ class AppWindowController(private val service: PillService) {
         val window = AppWindow(this, service, label, intent, out[0].toInt(), out[1].toInt())
         windows.add(window)
         window.show()
+        DiagLog.ok("Window", "jendela dibuka: $label (${out[0].toInt()}x${out[1].toInt()})")
     }
 
     fun remove(window: AppWindow) {
@@ -178,6 +179,7 @@ class AppWindow(
     fun close() {
         if (closed) return
         closed = true
+        DiagLog.info("Window", "jendela ditutup: $label (displayId=$displayId)")
         if (displayId != -1) {
             controller.releaseDisplay(displayId)
         }
@@ -268,7 +270,11 @@ class AppWindow(
             }
             val targetId = displayId
             injectExecutor.execute {
-                runCatching { service.mirrorService()?.injectTouch(copy, targetId) }
+                val result = runCatching { service.mirrorService()?.injectTouch(copy, targetId) }
+                    .getOrElse { "ERR:${it.message ?: it.javaClass.simpleName}" }
+                if (result != null && !result.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
+                    DiagLog.error("Input", "inject gagal (display=$targetId): $result")
+                }
                 copy.recycle()
             }
             true
@@ -296,6 +302,7 @@ class AppWindow(
         if (closed) return
         val mirror = service.mirrorService()
         if (mirror == null) {
+            DiagLog.error("Shizuku", "ensureDisplay: UserService belum siap")
             service.toast("Shizuku service belum siap")
             return
         }
@@ -314,19 +321,25 @@ class AppWindow(
                 return@Thread
             }
             if (!created.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
+                DiagLog.error("Display", "createDisplay gagal: $created")
                 service.toast("Gagal buat display: $created")
                 return@Thread
             }
             displayId = created.substringAfter(':').toIntOrNull() ?: -1
             if (displayId == -1) {
+                DiagLog.error("Display", "id display tidak valid: $created")
                 service.toast("Gagal buat display: id tidak valid ($created)")
                 return@Thread
             }
+            DiagLog.ok("Display", "display virtual dibuat: id=$displayId ($contentW x $contentH @$dpi)")
             val launched = runCatching { mirror.launchApp(displayId, launchIntent) }
                 .getOrElse { "ERR:${describe(it)}" }
                 ?: "ERR:Shizuku service tidak merespons (null)"
             if (!launched.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
+                DiagLog.error("Launch", "launchApp $label gagal: $launched")
                 service.toast("Gagal luncurkan $label: $launched")
+            } else {
+                DiagLog.ok("Launch", "$label diluncurkan di display $displayId")
             }
         }.start()
     }

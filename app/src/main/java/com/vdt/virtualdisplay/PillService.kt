@@ -61,17 +61,20 @@ class PillService : Service() {
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             mirrorService = IVirtualDisplayService.Stub.asInterface(binder)
+            DiagLog.ok("Shizuku", "UserService terhubung")
             bindCallback?.let { mainHandler.post(it) }
             bindCallback = null
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            DiagLog.error("Shizuku", "UserService terputus")
             mirrorService = null
         }
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
         mainHandler.post {
+            DiagLog.error("Shizuku", "binder Shizuku mati, pill dihentikan")
             mirrorService = null
             stopSelf()
         }
@@ -83,6 +86,7 @@ class PillService : Service() {
         super.onCreate()
         isRunning = true
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        DiagLog.ok("Service", "PillService start")
         startAsForeground()
         Shizuku.addBinderDeadListener(binderDeadListener)
         bindMirror()
@@ -174,6 +178,7 @@ class PillService : Service() {
 
     fun bindMirror(onReady: (() -> Unit)? = null) {
         if (!ShizukuHelper.hasPermission()) {
+            DiagLog.error("Shizuku", "bindMirror ditolak: izin Shizuku belum ada")
             toast(getString(R.string.shizuku_status_denied))
             return
         }
@@ -186,7 +191,10 @@ class PillService : Service() {
             userServiceArgs = ShizukuHelper.userServiceArgs(this)
         }
         runCatching { Shizuku.bindUserService(userServiceArgs!!, connection) }
-            .onFailure { toast(it.message ?: "bind gagal") }
+            .onFailure {
+                DiagLog.error("Shizuku", "bindUserService gagal: ${it.message ?: it.javaClass.simpleName}")
+                toast(it.message ?: "bind gagal")
+            }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -334,6 +342,7 @@ class PillService : Service() {
             val apps: List<ResolveInfo> = pm.queryIntentActivities(intent, 0)
                 .filter { it.activityInfo.packageName != packageName }
                 .sortedBy { it.loadLabel(pm).toString().lowercase() }
+            DiagLog.info("Launcher", "${apps.size} aplikasi launcher ditemukan")
             mainHandler.post {
                 val panel = panelView ?: return@post
                 listHolder.removeAllViews()

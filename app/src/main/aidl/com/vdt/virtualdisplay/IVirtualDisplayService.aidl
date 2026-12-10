@@ -17,6 +17,10 @@ interface IVirtualDisplayService {
 
     int runShell(in String[] cmd);
 
+    String getDiagLogs();
+
+    void clearDiagLogs();
+
     void releaseDisplay(int displayId);
 
     void destroy();
