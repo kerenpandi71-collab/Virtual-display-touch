@@ -24,4 +24,6 @@ interface IVirtualDisplayService {
     void releaseDisplay(int displayId);
 
     void destroy();
+
+    String ping();
 }

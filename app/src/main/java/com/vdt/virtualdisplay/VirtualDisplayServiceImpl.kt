@@ -354,6 +354,8 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         DiagLog.clear()
     }
 
+    override fun ping(): String = SERVICE_VERSION_TAG
+
     override fun releaseDisplay(displayId: Int) {
         val entry = displays.remove(displayId) ?: return
         DiagLog.info("Display", "releaseDisplay: id=$displayId")
@@ -392,5 +394,6 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         private const val INJECT_WAIT_FOR_RESULT = 1
         const val OK_PREFIX = "OK:"
         const val ERR_PREFIX = "ERR:"
+        const val SERVICE_VERSION_TAG = "v6"
     }
 }

@@ -60,8 +60,19 @@ class PillService : Service() {
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            mirrorService = IVirtualDisplayService.Stub.asInterface(binder)
-            DiagLog.ok("Shizuku", "UserService terhubung")
+            val service = IVirtualDisplayService.Stub.asInterface(binder)
+            val hello = runCatching { service.ping() }.getOrNull()
+            if (hello != VirtualDisplayServiceImpl.SERVICE_VERSION_TAG) {
+                DiagLog.error(
+                    "Shizuku",
+                    "UserService tidak sinkron (ping=$hello, harap ${VirtualDisplayServiceImpl.SERVICE_VERSION_TAG}) — stop/start Shizuku lalu Mulai Pill lagi"
+                )
+                toast("UserService Shizuku usang — stop/start Shizuku, lalu Mulai Pill lagi")
+                mirrorService = null
+                return
+            }
+            mirrorService = service
+            DiagLog.ok("Shizuku", "UserService terhubung ($hello)")
             bindCallback?.let { mainHandler.post(it) }
             bindCallback = null
         }
@@ -174,6 +185,14 @@ class PillService : Service() {
             windowManager.defaultDisplay.getRealSize(point)
         }
         return point
+    }
+
+    fun resetMirror(rebind: Boolean) {
+        userServiceArgs?.let {
+            runCatching { Shizuku.unbindUserService(it, connection, false) }
+        }
+        mirrorService = null
+        if (rebind) bindMirror()
     }
 
     fun bindMirror(onReady: (() -> Unit)? = null) {

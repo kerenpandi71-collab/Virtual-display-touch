@@ -99,6 +99,11 @@ class AppWindow(
     private var contentH = initH
     private var closed = false
 
+    @Volatile
+    private var creating = false
+    private var createAttempts = 0
+    private var lastAttemptAt = 0L
+
     init {
         root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -299,49 +304,81 @@ class AppWindow(
     }
 
     private fun ensureDisplay(surface: Surface) {
-        if (closed) return
-        val mirror = service.mirrorService()
-        if (mirror == null) {
-            DiagLog.error("Shizuku", "ensureDisplay: UserService belum siap")
-            service.toast("Shizuku service belum siap")
-            return
-        }
+        if (closed || creating) return
         if (displayId != -1) {
             controller.resizeDisplay(displayId, contentW, contentH, dpi)
+            return
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastAttemptAt < 1500) return
+        if (createAttempts >= 3) {
+            service.toast("Gagal membuat display setelah $createAttempts percobaan — lihat Log Diagnosis")
+            return
+        }
+        lastAttemptAt = now
+        creating = true
+        val mirror = service.mirrorService()
+        if (mirror == null) {
+            DiagLog.error("Shizuku", "ensureDisplay: UserService belum siap, bind ulang")
+            service.bindMirror {
+                creating = false
+                ensureDisplay(surface)
+            }
             return
         }
         Thread {
             val created = runCatching { mirror.createDisplay(surface, contentW, contentH, dpi) }
                 .getOrElse { "ERR:${describe(it)}" }
-                ?: "ERR:Shizuku service tidak merespons (null)"
+
             if (closed) {
-                if (created.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
+                creating = false
+                if (created?.startsWith(VirtualDisplayServiceImpl.OK_PREFIX) == true) {
                     runCatching { mirror.releaseDisplay(created.substringAfter(':').toInt()) }
                 }
                 return@Thread
             }
+            if (created == null) {
+                createAttempts++
+                DiagLog.error("Shizuku", "createDisplay mengembalikan null — UserService mati/usang, bind ulang (percobaan $createAttempts/3)")
+                creating = false
+                service.resetMirror(true)
+                mainHandlerPost { ensureDisplay(surface) }
+                return@Thread
+            }
             if (!created.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
-                DiagLog.error("Display", "createDisplay gagal: $created")
+                createAttempts++
+                creating = false
+                DiagLog.error("Display", "createDisplay gagal (percobaan $createAttempts/3): $created")
                 service.toast("Gagal buat display: $created")
                 return@Thread
             }
-            displayId = created.substringAfter(':').toIntOrNull() ?: -1
-            if (displayId == -1) {
+            val parsedId = created.substringAfter(':').toIntOrNull() ?: -1
+            if (parsedId == -1) {
+                creating = false
                 DiagLog.error("Display", "id display tidak valid: $created")
                 service.toast("Gagal buat display: id tidak valid ($created)")
                 return@Thread
             }
+            displayId = parsedId
+            createAttempts = 0
             DiagLog.ok("Display", "display virtual dibuat: id=$displayId ($contentW x $contentH @$dpi)")
             val launched = runCatching { mirror.launchApp(displayId, launchIntent) }
                 .getOrElse { "ERR:${describe(it)}" }
-                ?: "ERR:Shizuku service tidak merespons (null)"
-            if (!launched.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
+            creating = false
+            if (launched == null) {
+                DiagLog.error("Launch", "launchApp mengembalikan null — UserService mati/usang")
+                service.resetMirror(true)
+            } else if (!launched.startsWith(VirtualDisplayServiceImpl.OK_PREFIX)) {
                 DiagLog.error("Launch", "launchApp $label gagal: $launched")
                 service.toast("Gagal luncurkan $label: $launched")
             } else {
                 DiagLog.ok("Launch", "$label diluncurkan di display $displayId")
             }
         }.start()
+    }
+
+    private fun mainHandlerPost(block: () -> Unit) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post(block)
     }
 
     private fun describe(e: Throwable): String {

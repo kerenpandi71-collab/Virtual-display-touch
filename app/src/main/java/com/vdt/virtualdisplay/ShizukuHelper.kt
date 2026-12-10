@@ -37,7 +37,7 @@ object ShizukuHelper {
             .version(SERVICE_VERSION)
             .debuggable(false)
 
-    const val SERVICE_VERSION = 5
+    const val SERVICE_VERSION = 6
 
     fun grantOverlayViaShizuku(context: Context, onResult: (Boolean) -> Unit) {
         if (!hasPermission()) {
@@ -67,7 +67,7 @@ object ShizukuHelper {
                 Shizuku.bindUserService(args, conn)
                 val done = latch.await(8, TimeUnit.SECONDS)
                 try {
-                    Shizuku.unbindUserService(args, conn, true)
+                    Shizuku.unbindUserService(args, conn, false)
                 } catch (_: Throwable) {
                 }
                 ok = done && ok
@@ -97,7 +97,7 @@ object ShizukuHelper {
                 Shizuku.bindUserService(args, conn)
                 connected = latch.await(8, TimeUnit.SECONDS)
                 try {
-                    Shizuku.unbindUserService(args, conn, true)
+                    Shizuku.unbindUserService(args, conn, false)
                 } catch (_: Throwable) {
                 }
             } catch (e: Throwable) {
