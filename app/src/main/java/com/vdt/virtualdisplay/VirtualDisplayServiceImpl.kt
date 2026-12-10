@@ -515,7 +515,7 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
                 val atm = Class.forName("android.app.ActivityTaskManager")
                     .getMethod("getService").invoke(null)
                 val removeTask = atm.javaClass.methods.firstOrNull {
-                    it.name == "removeTask" && it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType))
+                    it.name == "removeTask" && it.parameterTypes.size == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType
                 }
                 if (removeTask == null) {
                     DiagLog.error("Window", "ActivityTaskManager.removeTask tidak tersedia")
