@@ -112,7 +112,7 @@ class MainActivity : AppCompatActivity() {
         val textView = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             textSize = 10f
-            textIsSelectable = true
+            setTextIsSelectable(true)
             setPadding(24, 16, 24, 16)
         }
         val scroll = ScrollView(this).apply { addView(textView) }

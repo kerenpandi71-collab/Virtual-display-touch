@@ -136,7 +136,7 @@ class VirtualDisplayServiceImpl : IVirtualDisplayService.Stub() {
         if (width <= 0 || height <= 0 || density <= 0) {
             return ERR_PREFIX + "Ukuran tidak valid: ${width}x${height} @$density"
         }
-        DiagLog.info("Display", "createDisplay: ${width}x${height}@$dpi surface=${surface.isValid}")
+        DiagLog.info("Display", "createDisplay: ${width}x${height}@$density surface=${surface.isValid}")
         val ladder = displayFlagsLadder()
         var lastError = "unknown"
         if (manager != null && createMethod != null) {
