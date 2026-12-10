@@ -25,6 +25,7 @@ import java.util.concurrent.Executors
 class AppWindowController(private val service: PillService) {
 
     private val windows = mutableListOf<AppWindow>()
+    private val displayOps = Executors.newSingleThreadExecutor()
 
     fun launch(label: String, intent: Intent) {
         val mirror = service.mirrorService()
@@ -34,12 +35,15 @@ class AppWindowController(private val service: PillService) {
             return
         }
         val screen = service.screenSize()
-        val out = FloatArray(4)
-        NativeBridge.computeLayout(
-            PillService.APP_DISPLAY_W, PillService.APP_DISPLAY_H,
-            screen.x - 48, screen.y - 120, 0, 1f, 1f, 0f, 0f, out
-        )
-        val window = AppWindow(this, service, label, intent, out[0].toInt(), out[1].toInt())
+        val density = service.resources.displayMetrics.density
+        // Fit the native aspect ratio inside the usable screen area.
+        // Crop mode enlarged the source to screen height and created an oversized overlay.
+        val maxW = (screen.x - 32 * density).toInt().coerceAtLeast(1)
+        val maxH = (screen.y - 160 * density).toInt().coerceAtLeast(1)
+        val aspect = PillService.APP_DISPLAY_W.toFloat() / PillService.APP_DISPLAY_H
+        val initW = minOf(maxW, (maxH * aspect).toInt()).coerceAtLeast(1)
+        val initH = (initW / aspect).toInt().coerceAtLeast(1)
+        val window = AppWindow(this, service, label, intent, initW, initH)
         windows.add(window)
         window.show()
         DiagLog.ok("Window", "jendela dibuka: $label (${out[0].toInt()}x${out[1].toInt()})")
@@ -56,17 +60,27 @@ class AppWindowController(private val service: PillService) {
     }
 
     fun resizeDisplay(displayId: Int, width: Int, height: Int, density: Int) {
-        val mirror = service.mirrorService() ?: return
-        Thread {
+        displayOps.execute {
+            val mirror = service.mirrorService() ?: return@execute
             runCatching { mirror.resizeDisplay(displayId, width, height, density) }
-        }.start()
+                .onFailure { DiagLog.error("Window", "resize display $displayId gagal: " + (it.message ?: it.javaClass.simpleName)) }
+        }
     }
 
     fun releaseDisplay(displayId: Int) {
-        val mirror = service.mirrorService() ?: return
-        Thread {
+        displayOps.execute {
+            val mirror = service.mirrorService() ?: return@execute
             runCatching { mirror.releaseDisplay(displayId) }
-        }.start()
+                .onFailure { DiagLog.error("Window", "release display $displayId gagal: " + (it.message ?: it.javaClass.simpleName)) }
+        }
+    }
+
+    fun closeDisplay(displayId: Int, packageName: String) {
+        displayOps.execute {
+            val mirror = service.mirrorService() ?: return@execute
+            runCatching { mirror.closeDisplay(displayId, packageName) }
+                .onFailure { DiagLog.error("Window", "close display $displayId gagal: " + (it.message ?: it.javaClass.simpleName)) }
+        }
     }
 }
 
@@ -158,8 +172,7 @@ class AppWindow(
             initW,
             initH + titleBarPx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -186,7 +199,8 @@ class AppWindow(
         closed = true
         DiagLog.info("Window", "jendela ditutup: $label (displayId=$displayId)")
         if (displayId != -1) {
-            controller.releaseDisplay(displayId)
+            controller.closeDisplay(displayId, launchIntent.component?.packageName ?: "")
+            displayId = -1
         }
         injectExecutor.shutdown()
         runCatching { windowManager.removeView(root) }
@@ -218,8 +232,9 @@ class AppWindow(
                     val dy = event.rawY - downRawY
                     if (dragging || dx * dx + dy * dy > 64f) {
                         dragging = true
-                        params.x = startX + dx.toInt()
-                        params.y = startY + dy.toInt()
+                        val screen = service.screenSize()
+                        params.x = (startX + dx.toInt()).coerceIn(0, (screen.x - params.width).coerceAtLeast(0))
+                        params.y = (startY + dy.toInt()).coerceIn(0, (screen.y - params.height).coerceAtLeast(0))
                         update()
                     }
                     true
@@ -244,17 +259,16 @@ class AppWindow(
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.width = (startW + (event.rawX - downRawX).toInt()).coerceAtLeast(minContentW)
-                    params.height = (startH + (event.rawY - downRawY).toInt()).coerceAtLeast(minContentH + titleBarPx)
+                    val screen = service.screenSize()
+                    params.width = (startW + (event.rawX - downRawX).toInt()).coerceIn(minContentW, screen.x.coerceAtLeast(minContentW))
+                    params.height = (startH + (event.rawY - downRawY).toInt()).coerceIn(minContentH + titleBarPx, screen.y.coerceAtLeast(minContentH + titleBarPx))
                     update()
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    contentW = params.width
-                    contentH = params.height - titleBarPx
-                    if (displayId != -1) {
-                        controller.resizeDisplay(displayId, contentW, contentH, dpi)
-                    }
+                    contentW = content.width.coerceAtLeast(1)
+                    contentH = content.height.coerceAtLeast(1)
+                    if (displayId != -1) controller.resizeDisplay(displayId, contentW, contentH, dpi)
                     true
                 }
                 else -> false
@@ -266,6 +280,7 @@ class AppWindow(
         surfaceView.setOnTouchListener { view, event ->
             if (displayId == -1) return@setOnTouchListener false
             val copy = MotionEvent.obtain(event)
+            if (view.width <= 0 || view.height <= 0) { copy.recycle(); return@setOnTouchListener false }
             val sx = contentW / view.width.toFloat()
             val sy = contentH / view.height.toFloat()
             if (sx != 1f || sy != 1f) {
