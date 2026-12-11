@@ -363,18 +363,9 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
             ?: return ERR_PREFIX + "intent tanpa component"
         DiagLog.info("Launch", "launchApp: id=$displayId -> $component (via am start)")
         return try {
-            val withMode = runAm(displayId, component, true)
-            val output: String
-            val code: Int
-            if (withMode.second != 0 && withMode.first.contains("Unknown option")) {
-                DiagLog.info("Launch", "am start tanpa --windowingMode (opsi tidak dikenal)")
-                val plain = runAm(displayId, component, false)
-                output = plain.first
-                code = plain.second
-            } else {
-                output = withMode.first
-                code = withMode.second
-            }
+            val started = amStart(displayId, component)
+            val output = started.first
+            val code = started.second
             DiagLog.info("Launch", "am start exit=$code: ${output.take(200)}")
             val errorLine = output.lineSequence()
                 .firstOrNull { it.contains("Error") || it.contains("Exception") }
@@ -382,7 +373,7 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
                 DiagLog.error("Launch", "am start gagal di display $displayId: ${errorLine ?: output.take(120)}")
                 ERR_PREFIX + (errorLine ?: "am start exit=$code")
             } else {
-                forceFullscreenWindowing(displayId, component)
+                verifyLaunch(displayId, component)
                 DiagLog.ok("Launch", "$component diluncurkan di display $displayId")
                 OK_PREFIX + displayId
             }
@@ -390,6 +381,15 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
             DiagLog.error("Launch", "launch di display $displayId gagal: ${describe(e)}")
             ERR_PREFIX + describe(e)
         }
+    }
+
+    private fun amStart(displayId: Int, component: String): Pair<String, Int> {
+        val withMode = runAm(displayId, component, true)
+        if (withMode.second != 0 && withMode.first.contains("Unknown option")) {
+            DiagLog.info("Launch", "am start tanpa --windowingMode (opsi tidak dikenal)")
+            return runAm(displayId, component, false)
+        }
+        return withMode
     }
 
     private fun runAm(displayId: Int, component: String, withWindowingMode: Boolean): Pair<String, Int> {
@@ -467,27 +467,36 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
         }
     }
 
-    private fun forceFullscreenWindowing(displayId: Int, component: String) {
+    private fun verifyLaunch(displayId: Int, component: String) {
         val atm = try {
             Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
         } catch (e: Throwable) {
-            DiagLog.error("Launch", "forceFullscreen: ActivityTaskManager.getService gagal: ${describe(e)}")
+            DiagLog.error("Launch", "verifyLaunch: ActivityTaskManager.getService gagal: ${describe(e)}")
             return
         }
-        var lastState = "task belum muncul"
-        loop@ for (attempt in 1..6) {
+        val packageName = component.substringBefore('/')
+        if (!waitForTask(atm, displayId, component)) {
+            DiagLog.info("Launch", "task $packageName tidak mendarat di display $displayId — hapus task lama lalu luncur ulang")
+            removePackageTasks(atm, packageName)
+            val second = amStart(displayId, component)
+            DiagLog.info("Launch", "am start ulang exit=${second.second}: ${second.first.take(200)}")
+            waitForTask(atm, displayId, component)
+        }
+    }
+
+    private fun waitForTask(atm: Any, displayId: Int, component: String): Boolean {
+        for (attempt in 1..6) {
             val task = taskInfos(atm).lastOrNull {
                 infoInt(it, "getDisplayId", "displayId") == displayId
             }
             if (task == null) {
                 Thread.sleep(250)
-                continue@loop
+                continue
             }
             val mode = infoInt(task, "getWindowingMode", "windowingMode")
-            lastState = "windowingMode=$mode"
             if (mode == WINDOWING_MODE_FULLSCREEN) {
-                DiagLog.ok("Launch", "forceFullscreen: task sudah fullscreen (percobaan $attempt)")
-                return
+                DiagLog.ok("Launch", "task sudah fullscreen (percobaan $attempt)")
+                return true
             }
             DiagLog.info("Launch", "forceFullscreen: $component paksa fullscreen (mode=$mode, percobaan $attempt)")
             if (applyFullscreen(task)) {
@@ -500,11 +509,35 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
                 } else {
                     DiagLog.error("Launch", "forceFullscreen terkirim tapi mode masih $after — dekorasi AOSP bisa muncul")
                 }
-                return
+                return true
             }
             Thread.sleep(250)
         }
-        DiagLog.error("Launch", "forceFullscreen gagal: $lastState — freeform AOSP bisa muncul di display $displayId")
+        DiagLog.error("Launch", "task tidak muncul di display $displayId setelah 6 percobaan")
+        return false
+    }
+
+    private fun removePackageTasks(atm: Any, packageName: String) {
+        runCatching {
+            val removeTask = atm.javaClass.methods.firstOrNull {
+                it.name == "removeTask" && it.parameterTypes.size == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType
+            }
+            if (removeTask == null) {
+                DiagLog.error("Launch", "ActivityTaskManager.removeTask tidak tersedia")
+                return
+            }
+            val matching = taskInfos(atm).filter { taskPackage(it) == packageName }
+            for (task in matching) {
+                val taskId = infoInt(task, "getTaskId", "taskId")
+                if (taskId != Int.MIN_VALUE) {
+                    val removed = removeTask.invoke(atm, taskId)
+                    val onDisplay = infoInt(task, "getDisplayId", "displayId")
+                    DiagLog.info("Launch", "task lama $taskId display=$onDisplay removeTask=$removed")
+                }
+            }
+        }.onFailure {
+            DiagLog.error("Launch", "hapus task lama gagal: ${describe(it)}")
+        }
     }
 
     override fun injectTouch(event: MotionEvent, displayId: Int): String {
@@ -641,7 +674,7 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
         private const val INJECT_WAIT_FOR_RESULT = 1
         const val OK_PREFIX = "OK:"
         const val ERR_PREFIX = "ERR:"
-        const val SERVICE_VERSION_TAG = "v13"
+        const val SERVICE_VERSION_TAG = "v14"
         private const val WINDOWING_MODE_FULLSCREEN = 1
     }
 }

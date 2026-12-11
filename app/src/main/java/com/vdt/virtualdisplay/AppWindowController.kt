@@ -3,7 +3,6 @@ package com.vdt.virtualdisplay
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
@@ -96,7 +95,7 @@ class AppWindow(
     private val context: Context = service
     private val density = context.resources.displayMetrics.density
     private val dpi = context.resources.displayMetrics.densityDpi
-    private val titleBarPx = (34 * density).toInt()
+    private val titleBarPx = (30 * density).toInt()
     private val minContentW = (240 * density).toInt()
     private val minContentH = (180 * density).toInt()
 
@@ -115,7 +114,7 @@ class AppWindow(
 
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val commitResize = Runnable {
-        if (displayId != -1 && !closed) {
+        if (displayId != -1 && !closed && !collapsed) {
             controller.resizeDisplay(displayId, contentW, contentH, dpi)
         }
     }
@@ -130,31 +129,51 @@ class AppWindow(
             orientation = LinearLayout.VERTICAL
             background = rounded(0xE6141820.toInt(), 10 * density)
         }
-        val titleBar = LinearLayout(context).apply {
+    init {
+        root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xF01B1D24.toInt(), 14 * density)
+            clipToOutline = true
+        }
+        val titleBar = FrameLayout(context).apply {
+            setBackgroundColor(0xFF2A2D34.toInt())
+        }
+        val lights = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
-            setBackgroundColor(0xFF3D8BFF.toInt())
+            setPadding((10 * density).toInt(), 0, 0, 0)
         }
+        fun lightButton(color: Int): FrameLayout {
+            val button = FrameLayout(context)
+            val dot = View(context)
+            dot.background = rounded(color, (11 * density) / 2f)
+            button.addView(
+                dot,
+                FrameLayout.LayoutParams((11 * density).toInt(), (11 * density).toInt(), Gravity.CENTER)
+            )
+            return button
+        }
+        val closeButton = lightButton(0xFFFF5F57.toInt())
+        val minimizeButton = lightButton(0xFFFEBC2E.toInt())
+        val maximizeButton = lightButton(0xFF28C840.toInt())
+        val lightSize = (26 * density).toInt()
+        val lightGap = (2 * density).toInt()
+        lights.addView(closeButton, LinearLayout.LayoutParams(lightSize, lightSize).apply { marginEnd = lightGap })
+        lights.addView(minimizeButton, LinearLayout.LayoutParams(lightSize, lightSize).apply { marginEnd = lightGap })
+        lights.addView(maximizeButton, LinearLayout.LayoutParams(lightSize, lightSize))
         val titleText = TextView(context).apply {
             text = label
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val closeButton = TextView(context).apply {
-            text = "×"
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            setPadding((12 * density).toInt(), 0, (12 * density).toInt(), 0)
+            setTextColor(0xFFAEB3BE.toInt())
+            textSize = 12f
+            gravity = Gravity.CENTER
         }
         titleBar.addView(
-            titleText,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            lights,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START or Gravity.CENTER_VERTICAL)
         )
         titleBar.addView(
-            closeButton,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            titleText,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
         content = FrameLayout(context)
         surfaceView = SurfaceView(context)
@@ -164,10 +183,10 @@ class AppWindow(
             surfaceView,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         )
-        val grip = View(context).apply { background = rounded(0x88FFFFFF.toInt(), 4 * density) }
+        val grip = View(context).apply { background = rounded(0x66FFFFFF.toInt(), 3 * density) }
         content.addView(
             grip,
-            FrameLayout.LayoutParams((22 * density).toInt(), (22 * density).toInt(), Gravity.BOTTOM or Gravity.END)
+            FrameLayout.LayoutParams((18 * density).toInt(), (18 * density).toInt(), Gravity.BOTTOM or Gravity.END)
         )
         root.addView(titleBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, titleBarPx))
         root.addView(
@@ -189,9 +208,52 @@ class AppWindow(
         }
 
         closeButton.setOnClickListener { close() }
+        minimizeButton.setOnClickListener { toggleCollapse() }
+        maximizeButton.setOnClickListener { toggleMaximize() }
         setupTitleDrag(titleBar)
         setupResize(grip)
         setupSurfaceTouch()
+    }
+
+    private var collapsed = false
+    private var savedContentH = 0
+    private var maximized = false
+    private var savedBounds: IntArray? = null
+
+    private fun toggleCollapse() {
+        if (closed || displayId == -1) return
+        if (collapsed) {
+            collapsed = false
+            params.height = titleBarPx + savedContentH
+        } else {
+            collapsed = true
+            savedContentH = contentH
+            params.height = titleBarPx + 1
+        }
+        update()
+    }
+
+    private fun toggleMaximize() {
+        if (closed) return
+        if (collapsed) toggleCollapse()
+        if (maximized) {
+            savedBounds?.let {
+                params.x = it[0]
+                params.y = it[1]
+                params.width = it[2]
+                params.height = it[3]
+            }
+            maximized = false
+        } else {
+            savedBounds = intArrayOf(params.x, params.y, params.width, params.height)
+            val screen = service.screenSize()
+            params.x = 0
+            params.y = 0
+            params.width = screen.x
+            params.height = screen.y
+            maximized = true
+        }
+        update()
     }
 
     private fun rounded(color: Int, radiusPx: Float): GradientDrawable =
@@ -218,7 +280,7 @@ class AppWindow(
         runCatching { windowManager.updateViewLayout(root, params) }
     }
 
-    private fun setupTitleDrag(titleBar: LinearLayout) {
+    private fun setupTitleDrag(titleBar: View) {
         var downRawX = 0f
         var downRawY = 0f
         var startX = 0
@@ -237,7 +299,7 @@ class AppWindow(
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
-                    if (dragging || dx * dx + dy * dy > 64f) {
+                    if (dragging || dx * dx + dy * dy > 32f) {
                         dragging = true
                         val screen = service.screenSize()
                         params.x = (startX + dx.toInt()).coerceIn(0, (screen.x - params.width).coerceAtLeast(0))
@@ -245,6 +307,26 @@ class AppWindow(
                         update()
                     }
                     true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (event.actionMasked == MotionEvent.ACTION_UP && dragging) {
+                        val screen = service.screenSize()
+                        val snap = (16 * density).toInt()
+                        val maxX = (screen.x - params.width).coerceAtLeast(0)
+                        val maxY = (screen.y - params.height).coerceAtLeast(0)
+                        var nx = params.x
+                        var ny = params.y
+                        if (nx < snap) nx = 0
+                        if (nx > maxX - snap) nx = maxX
+                        if (ny < snap) ny = 0
+                        if (ny > maxY - snap) ny = maxY
+                        if (nx != params.x || ny != params.y) {
+                            params.x = nx
+                            params.y = ny
+                            update()
+                        }
+                    }
+                    dragging
                 }
                 else -> dragging
             }
