@@ -44,6 +44,44 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
         DiagLog.info("Shell", "UserService start: uid=${android.os.Process.myUid()} model=${Build.MODEL} sdk=${Build.VERSION.SDK_INT}")
         setupHiddenDisplayApi()
         setupHiddenInputApi()
+        disableFreeformOnSecondaryDisplays()
+    }
+
+    private var savedForceDesktopMode: String? = null
+    private var savedEnableFreeform: String? = null
+
+    private fun settingsGet(name: String): String? = try {
+        val p = ProcessBuilder("settings", "get", "global", name).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().use { it.readText().trim() }
+        p.waitFor()
+        if (out.isEmpty() || out == "null") null else out
+    } catch (e: Throwable) {
+        DiagLog.error("Shell", "settings get $name gagal: ${describe(e)}")
+        null
+    }
+
+    private fun settingsPut(name: String, value: String): Boolean = try {
+        val p = ProcessBuilder("settings", "put", "global", name, value).redirectErrorStream(true).start()
+        p.waitFor() == 0
+    } catch (e: Throwable) {
+        DiagLog.error("Shell", "settings put $name gagal: ${describe(e)}")
+        false
+    }
+
+    private fun disableFreeformOnSecondaryDisplays() {
+        val force = settingsGet("force_desktop_mode_on_external_displays")
+        savedForceDesktopMode = force
+        DiagLog.info("Shell", "flag force_desktop_mode_on_external_displays=$force")
+        if (force == "1") {
+            if (settingsPut("force_desktop_mode_on_external_displays", "0")) {
+                DiagLog.ok("Shell", "freeform display sekunder dinonaktifkan (nilai lama=$force, dipulihkan saat destroy)")
+            } else {
+                DiagLog.error("Shell", "gagal menonaktifkan force_desktop_mode_on_external_displays")
+            }
+        }
+        val freeform = settingsGet("enable_freeform_support")
+        savedEnableFreeform = freeform
+        DiagLog.info("Shell", "flag enable_freeform_support=$freeform (hanya dipantau)")
     }
 
     private fun setupHiddenDisplayApi() {
@@ -571,6 +609,14 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
     override fun destroy() {
         for (id in displays.keys.toList()) {
             releaseDisplay(id)
+        }
+        savedForceDesktopMode?.let {
+            if (settingsPut("force_desktop_mode_on_external_displays", it)) {
+                DiagLog.ok("Shell", "force_desktop_mode_on_external_displays dipulihkan ke $it")
+            }
+        }
+        savedEnableFreeform?.let {
+            if (it != "null") settingsPut("enable_freeform_support", it)
         }
     }
 
