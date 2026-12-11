@@ -393,7 +393,9 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
     }
 
     private fun runAm(displayId: Int, component: String, withWindowingMode: Boolean): Pair<String, Int> {
-        val cmd = mutableListOf("am", "start", "--display", displayId.toString())
+        val cmd = mutableListOf(
+            "am", "start", "--display", displayId.toString(), "--activity-clear-task"
+        )
         if (withWindowingMode) {
             cmd += listOf("--windowingMode", "1")
         }
@@ -639,7 +641,7 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
         private const val INJECT_WAIT_FOR_RESULT = 1
         const val OK_PREFIX = "OK:"
         const val ERR_PREFIX = "ERR:"
-        const val SERVICE_VERSION_TAG = "v12"
+        const val SERVICE_VERSION_TAG = "v13"
         private const val WINDOWING_MODE_FULLSCREEN = 1
     }
 }

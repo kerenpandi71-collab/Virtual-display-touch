@@ -113,6 +113,13 @@ class AppWindow(
     private var contentH = initH
     private var closed = false
 
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val commitResize = Runnable {
+        if (displayId != -1 && !closed) {
+            controller.resizeDisplay(displayId, contentW, contentH, dpi)
+        }
+    }
+
     @Volatile
     private var creating = false
     private var createAttempts = 0
@@ -268,6 +275,7 @@ class AppWindow(
                 MotionEvent.ACTION_UP -> {
                     contentW = content.width.coerceAtLeast(1)
                     contentH = content.height.coerceAtLeast(1)
+                    mainHandler.removeCallbacks(commitResize)
                     if (displayId != -1) controller.resizeDisplay(displayId, contentW, contentH, dpi)
                     true
                 }
@@ -307,6 +315,11 @@ class AppWindow(
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             contentW = width
             contentH = height
+            if (displayId != -1) {
+                mainHandler.removeCallbacks(commitResize)
+                mainHandler.postDelayed(commitResize, 150L)
+                return
+            }
             ensureDisplay(holder.surface)
         }
 
