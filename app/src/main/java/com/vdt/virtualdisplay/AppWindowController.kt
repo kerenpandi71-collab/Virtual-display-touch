@@ -127,11 +127,6 @@ class AppWindow(
     init {
         root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(0xE6141820.toInt(), 10 * density)
-        }
-    init {
-        root = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
             background = rounded(0xF01B1D24.toInt(), 14 * density)
             clipToOutline = true
         }
