@@ -81,7 +81,14 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
         }
         val freeform = settingsGet("enable_freeform_support")
         savedEnableFreeform = freeform
-        DiagLog.info("Shell", "flag enable_freeform_support=$freeform (hanya dipantau)")
+        DiagLog.info("Shell", "flag enable_freeform_support=$freeform")
+        if (freeform == "1") {
+            if (settingsPut("enable_freeform_support", "0")) {
+                DiagLog.ok("Shell", "mesin freeform AOSP dinonaktifkan selama service jalan (nilai lama=$freeform, dipulihkan saat destroy)")
+            } else {
+                DiagLog.error("Shell", "gagal menonaktifkan enable_freeform_support")
+            }
+        }
     }
 
     private fun setupHiddenDisplayApi() {
@@ -493,9 +500,10 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
                 Thread.sleep(250)
                 continue
             }
+            val taskId = infoInt(task, "getTaskId", "taskId")
             val mode = infoInt(task, "getWindowingMode", "windowingMode")
             if (mode == WINDOWING_MODE_FULLSCREEN) {
-                DiagLog.ok("Launch", "task sudah fullscreen (percobaan $attempt)")
+                DiagLog.ok("Launch", "BERHASIL: $component berjalan di dalam jendela (display=$displayId task=$taskId windowingMode=fullscreen)")
                 return true
             }
             DiagLog.info("Launch", "forceFullscreen: $component paksa fullscreen (mode=$mode, percobaan $attempt)")
@@ -505,15 +513,15 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
                     infoInt(it, "getDisplayId", "displayId") == displayId
                 }?.let { infoInt(it, "getWindowingMode", "windowingMode") }
                 if (after == WINDOWING_MODE_FULLSCREEN) {
-                    DiagLog.ok("Launch", "forceFullscreen: freeform AOSP dimatikan di display $displayId")
+                    DiagLog.ok("Launch", "BERHASIL: $component berjalan di dalam jendela (display=$displayId task=$taskId windowingMode=fullscreen, freeform AOSP dimatikan)")
                 } else {
-                    DiagLog.error("Launch", "forceFullscreen terkirim tapi mode masih $after — dekorasi AOSP bisa muncul")
+                    DiagLog.error("Launch", "GAGAL: mode task masih $after — aplikasi mungkin tidak tampil benar di jendela")
                 }
                 return true
             }
             Thread.sleep(250)
         }
-        DiagLog.error("Launch", "task tidak muncul di display $displayId setelah 6 percobaan")
+        DiagLog.error("Launch", "GAGAL: $component tidak mendarat di display $displayId setelah 6 percobaan")
         return false
     }
 
@@ -534,6 +542,9 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
                     val onDisplay = infoInt(task, "getDisplayId", "displayId")
                     DiagLog.info("Launch", "task lama $taskId display=$onDisplay removeTask=$removed")
                 }
+            }
+            if (matching.isNotEmpty()) {
+                Thread.sleep(500)
             }
         }.onFailure {
             DiagLog.error("Launch", "hapus task lama gagal: ${describe(it)}")
@@ -603,6 +614,9 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
                             val removed = removeTask.invoke(atm, taskId)
                             DiagLog.info("Window", "task $taskId package=$packageName removeTask=$removed")
                         }
+                    }
+                    if (matching.isNotEmpty()) {
+                        Thread.sleep(700)
                     }
                 }
             }.onFailure {
@@ -674,7 +688,7 @@ class VirtualDisplayServiceImpl(private val context: Context) : IVirtualDisplayS
         private const val INJECT_WAIT_FOR_RESULT = 1
         const val OK_PREFIX = "OK:"
         const val ERR_PREFIX = "ERR:"
-        const val SERVICE_VERSION_TAG = "v14"
+        const val SERVICE_VERSION_TAG = "v15"
         private const val WINDOWING_MODE_FULLSCREEN = 1
     }
 }

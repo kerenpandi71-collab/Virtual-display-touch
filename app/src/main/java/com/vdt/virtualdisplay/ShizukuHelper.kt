@@ -37,7 +37,7 @@ object ShizukuHelper {
             .version(SERVICE_VERSION)
             .debuggable(false)
 
-    const val SERVICE_VERSION = 14
+    const val SERVICE_VERSION = 15
 
     fun grantOverlayViaShizuku(context: Context, onResult: (Boolean) -> Unit) {
         if (!hasPermission()) {
