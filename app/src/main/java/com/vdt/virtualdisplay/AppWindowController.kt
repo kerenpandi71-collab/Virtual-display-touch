@@ -46,7 +46,7 @@ class AppWindowController(private val service: PillService) {
         val window = AppWindow(this, service, label, intent, initW, initH)
         windows.add(window)
         window.show()
-        DiagLog.ok("Window", "jendela dibuka: $label (${out[0].toInt()}x${out[1].toInt()})")
+        DiagLog.ok("Window", "jendela dibuka: $label (${initW}x${initH})")
     }
 
     fun remove(window: AppWindow) {
